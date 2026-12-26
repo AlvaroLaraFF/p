@@ -149,6 +149,23 @@ namespace AceEngine.P2P
         /// <summary>Besides the start, the end of the file is prebuffered (index of MP4/MKV containers).</summary>
         public int PrebufferTailPieces = 1;
 
+        // ---------- Web seeds (BEP 19) ----------
+
+        /// <summary>Also download from the HTTP servers listed by the torrent ('url-list') or the magnet ('ws').</summary>
+        public bool EnableWebSeeds = true;
+
+        /// <summary>Simultaneous HTTP requests per session.</summary>
+        public int WebSeedConnections = 4;
+
+        /// <summary>Maximum size of an HTTP request, reached only if the server is fast. It always asks for whole pieces: at least one.</summary>
+        public long WebSeedRunBytes = 4L * 1024 * 1024;
+
+        /// <summary>A web seed that sends nothing in this time is taken as failed.</summary>
+        public TimeSpan WebSeedStallTimeout = TimeSpan.FromSeconds(10);
+
+        /// <summary>Hosts allowed as web seeds even if they are on the local network (the user's own servers). Any other local address is rejected.</summary>
+        public ISet<string> TrustedWebSeedHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         // ---------- Upload ----------
 
         /// <summary>Upload: the pieces that are in RAM are served. 0 disables upload.</summary>

@@ -14,6 +14,8 @@ namespace AceEngine.Transport
         public long Length { get; set; }
         /// <summary>Offset of the first byte of the file within the total content of the torrent.</summary>
         public long Offset { get; set; }
+        /// <summary>Alignment file (BEP 47, attr 'p'): all zeros; nobody stores it.</summary>
+        public bool IsPadding { get; set; }
     }
 
     /// <summary>
@@ -106,7 +108,7 @@ namespace AceEngine.Transport
                     var len = fd.GetInt("length");
                     if (!len.HasValue || len.Value < 0) throw new TransportException("file without a valid 'length'");
                     var path = ReadPath(fd);
-                    Files.Add(new TorrentFileEntry { Index = i, Path = path, Length = len.Value, Offset = off });
+                    Files.Add(new TorrentFileEntry { Index = i, Path = path, Length = len.Value, Offset = off, IsPadding = (Text(fd, "attr") ?? "").IndexOf('p') >= 0 });
                     if (len.Value > MaxTotalLength || off > MaxTotalLength - len.Value) throw new TransportException("total length out of range");
                     off += len.Value;
                 }

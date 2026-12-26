@@ -29,6 +29,10 @@ namespace AceEngine.P2P
         public long[] ReqAtMs;        // when the block was first requested (to duplicate the urgent ones)
         /// <summary>Blocks in state 0 (free). Maintained by hand so that HasFree is O(1).</summary>
         public int Free;
+        /// <summary>A web seed request has it reserved (null = none).</summary>
+        public object WebSeed;
+        /// <summary>Web seed that delivered at least one block (null = everything came from peers).</summary>
+        public object WebSource;
 
         public bool HasFree { get { return Free > 0; } }
 
@@ -120,7 +124,7 @@ namespace AceEngine.P2P
         public event Action<SwarmPhase> PhaseChanged;
 
         public Swarm(EngineOptions options, byte[] infoHash, TorrentMeta meta, IEnumerable<string> magnetTrackers,
-                     int fileIndex, DhtClient dht, HttpClient http, Func<int> listenPort)
+                     int fileIndex, DhtClient dht, HttpClient http, Func<int> listenPort, IEnumerable<string> magnetWebSeeds = null)
         {
             _opt = options;
             _infoHash = infoHash;
@@ -130,6 +134,7 @@ namespace AceEngine.P2P
             _listenPort = listenPort ?? (() => 0);
             _requestedFileIndex = fileIndex;
             if (magnetTrackers != null) _extraTrackers.AddRange(magnetTrackers);
+            if (magnetWebSeeds != null) _extraWebSeeds.AddRange(magnetWebSeeds);
             if (meta != null) ApplyMetadataLocked(meta);        // nobody sees it yet: no lock needed
         }
 
@@ -159,6 +164,7 @@ namespace AceEngine.P2P
             _tickTask = Task.Run(() => TickLoopAsync());
             if (_opt.EnableTrackers) StartTrackers();
             if (_opt.EnableDht && _dht != null) Task.Run(() => DhtLoopAsync());
+            if (_opt.EnableWebSeeds) StartWebSeeds();
         }
 
         public void Dispose()
@@ -397,7 +403,7 @@ namespace AceEngine.P2P
             {
                 return "peers=" + _peers.Count + " connecting=" + _connecting + " candidates=" + _cands.Count
                     + " store=" + _store.Count + " active=" + _active.Count + " hashFails=" + _hashFails
-                    + " discarded=" + _discardedBytes + " B play=" + _playPiece + " high=[" + _win.PlaybackPiece + "," + _win.HighEnd + ") window<" + _win.WindowEnd
+                    + " web=" + WebSeedBytes + " discarded=" + _discardedBytes + " B play=" + _playPiece + " high=[" + _win.PlaybackPiece + "," + _win.HighEnd + ") window<" + _win.WindowEnd
                     + " found-high=" + CountHaveRun() + " active-high=" + _active.Keys.Count(k => k >= _win.PlaybackPiece && k < _win.HighEnd)
                     + " unchoked=" + _peers.Count(p => !p.PeerChoking) + " bad=" + _peers.Count(p => p.BadPerformance > 0) + " waiting=" + Volatile.Read(ref _waiters);
             }

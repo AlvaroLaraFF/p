@@ -304,38 +304,45 @@ namespace AceEngine.P2P
             if (ap.State[blk] != 2)
             {
                 Buffer.BlockCopy(msg, dataOffset, ap.Data, begin, dataLen);
-                if (ap.State[blk] == 0) ap.Free--;
-                ap.State[blk] = 2;
-                ap.Source[blk] = peer;
-                ap.Received++;
                 if (ap.ReqCount[blk] > 0) ap.ReqCount[blk]--;
-                // endgame: cancel the same block on the other peers
-                if (ap.ReqCount[blk] > 0)
+                BlockReceivedLocked(ap, blk, peer);
+            }
+            FillRequestsLocked(peer);
+        }
+
+        /// <summary>The data of a block is already in the piece: marks it, cancels the same block on the other peers and verifies the piece if it is complete. peer = null: web seed.</summary>
+        private void BlockReceivedLocked(ActivePiece ap, int blk, PeerConnection peer)
+        {
+            int index = ap.Index, begin = blk * _opt.BlockSize;
+            if (ap.State[blk] == 0) ap.Free--;
+            ap.State[blk] = 2;
+            ap.Source[blk] = peer;
+            ap.Received++;
+            // endgame: cancel the same block on the other peers
+            if (ap.ReqCount[blk] > 0)
+            {
+                foreach (var q in _peers)
                 {
-                    foreach (var q in _peers)
+                    if (q == peer) continue;
+                    for (int i = 0; i < q.Outstanding.Count; i++)
                     {
-                        if (q == peer) continue;
-                        for (int i = 0; i < q.Outstanding.Count; i++)
+                        var o = q.Outstanding[i];
+                        if (o.Piece == index && o.Begin == begin)
                         {
-                            var o = q.Outstanding[i];
-                            if (o.Piece == index && o.Begin == begin)
-                            {
-                                q.Outstanding.RemoveAt(i);
-                                q.Send(Wire.Cancel(index, begin, o.Length));
-                                if (ap.ReqCount[blk] > 0) ap.ReqCount[blk]--;
-                                break;
-                            }
+                            q.Outstanding.RemoveAt(i);
+                            q.Send(Wire.Cancel(index, begin, o.Length));
+                            if (ap.ReqCount[blk] > 0) ap.ReqCount[blk]--;
+                            break;
                         }
                     }
                 }
-                if (ap.Received == ap.BlockCount)
-                {
-                    ap.Verifying = true;
-                    var piece = ap;
-                    Task.Run(() => VerifyAndCommit(piece));
-                }
             }
-            FillRequestsLocked(peer);
+            if (ap.Received == ap.BlockCount)
+            {
+                ap.Verifying = true;
+                var piece = ap;
+                Task.Run(() => VerifyAndCommit(piece));
+            }
         }
 
         private void VerifyAndCommit(ActivePiece ap)
@@ -376,7 +383,13 @@ namespace AceEngine.P2P
                     AceLog.Warn(Tag, "piece " + ap.Index + ": SHA-1 mismatch, requesting it again");
                     // If all the blocks came from a single peer, it is penalized (BadDataGuard)
                     var sources = ap.Source.Where(s => s != null).Distinct().ToList();
-                    if (sources.Count == 1)
+                    var web = ap.WebSource as WebSeed;
+                    if (web != null && sources.Count == 0 && ++web.BadPieces >= 2)
+                    {
+                        web.Dead = true;            // its copy of the file is not the one of the torrent
+                        AceLog.Info(Tag, "web seed " + web.BaseUrl + " discarded: its data does not match the torrent");
+                    }
+                    if (sources.Count == 1 && web == null)
                     {
                         var bad = sources[0];
                         bad.BadPieces++;

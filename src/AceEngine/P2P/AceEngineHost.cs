@@ -24,6 +24,8 @@ namespace AceEngine.P2P
     {
         /// <summary>VOD: file inside the torrent (position in info['files']).</summary>
         public int? FileIndex;
+        /// <summary>File to play by its path inside the torrent (or only its name), when the index is not known. FileIndex wins.</summary>
+        public string FilePath;
         /// <summary>Multi-quality transport: quality to play (the first one by default).</summary>
         public int? QualityIndex;
         /// <summary>Resolution already done by the caller (for example `ace measure`, which wants to keep the peers that served the descriptor). Null = it is resolved here.</summary>
@@ -360,6 +362,7 @@ namespace AceEngine.P2P
             TorrentMeta meta = null;
             TransportFile tf = null;
             List<string> trackers = null;
+            IList<string> webSeeds = null;
             List<IPEndPoint> hints = null;
             TrustDecision trust = null;
 
@@ -376,6 +379,7 @@ namespace AceEngine.P2P
                         if (link.Kind == AceLinkKind.Magnet)
                         {
                             trackers = link.Magnet.Trackers.ToList();
+                            webSeeds = link.Magnet.WebSeeds;
                             hints = ParseHints(link.Magnet.PeerHints);
                         }
                         // content_id -> cache / P2P / TSService; file and URL are loaded directly.
@@ -409,6 +413,7 @@ namespace AceEngine.P2P
                         if (tf.Torrent == null) throw new NotSupportedException("transporte " + tf.Type + " no es un torrent VOD");
                         meta = tf.Torrent;
                         infoHash = meta.InfoHash;
+                        if (!fileIndex.HasValue && !string.IsNullOrEmpty(options.FilePath)) fileIndex = FindFile(meta, options.FilePath);
                         break;
                     }
                 default:
@@ -422,7 +427,7 @@ namespace AceEngine.P2P
                 if (_disposed) throw new ObjectDisposedException("AceEngineHost");
                 if (_swarms.ContainsKey(key))
                     throw new InvalidOperationException("ya hay una sesion abierta para el infohash " + key);
-                swarm = new Swarm(_opt, infoHash, meta, trackers, fileIndex ?? -1, _dht, _http, () => AnnouncedPort);
+                swarm = new Swarm(_opt, infoHash, meta, trackers, fileIndex ?? -1, _dht, _http, () => AnnouncedPort, webSeeds);
                 _swarms[key] = swarm;
             }
             var session = new VodSession(swarm, s =>
@@ -436,6 +441,14 @@ namespace AceEngine.P2P
             string url = _server.Register(session);
             AceLog.Info(Tag, "session " + session.Id + " for " + key + " -> " + url);
             return new OpenedStream { Session = session, Url = url, Transport = tf, Trust = trust };
+        }
+
+        private static int FindFile(TorrentMeta meta, string path)
+        {
+            var f = meta.Files.FirstOrDefault(x => string.Equals(x.Path, path, StringComparison.Ordinal))
+                ?? meta.Files.FirstOrDefault(x => x.Path.EndsWith("/" + path, StringComparison.OrdinalIgnoreCase) || string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
+            if (f == null) throw new ArgumentException("el torrent no contiene el fichero '" + path + "'");
+            return f.Index;
         }
 
         private async Task<OpenedStream> OpenLiveAsync(TransportFile tf, OpenOptions options, CancellationToken ct, string requestedContentId = null, IList<IPEndPoint> initialPeers = null)
