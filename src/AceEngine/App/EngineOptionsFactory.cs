@@ -22,6 +22,11 @@ namespace AceEngine.App
             o.Live.UploadSlots = Math.Max(1, cfg.UploadSlots);
             o.UploadMaxBytesPerSec = cfg.UploadMaxBytesPerSec;
             o.AllowLocalFileLinks = false;
+            foreach (var m in cfg.MovieServers)
+            {
+                Uri u;
+                if (Movies.ServerMovieSource.TryParseAddress(m.Url, out u)) o.TrustedWebSeedHosts.Add(u.Host);       // the user's server may be at home and also serve the files
+            }
             o.Live.Signature = cfg.Signature == "off" ? AceEngine.Live.SignatureMode.Off : cfg.Signature == "tolerant" ? AceEngine.Live.SignatureMode.Tolerant : AceEngine.Live.SignatureMode.Strict;
             // Channel checking on the TV (32-bit ARM, ~500 MiB free, 4096 descriptors, home network): all checks share ONE budget of 52 outgoing TCP connections (measured peak ~54, below the ~60 of the home network)
             // (same as on the PC), so the number of channels at once comes out on its own: 7 live probes (6 connections + 1 announce) or 7 resolutions

@@ -1,0 +1,23 @@
+{
+  "results": [
+    {
+      "id": "sintel",
+      "title": "Sintel",
+      "year": 2010,
+      "description": "Open film by the Blender Foundation (CC BY 3.0).",
+      "releases": [
+        {
+          "quality": "1080p",
+          "torrent": "https://archive.org/download/Sintel/Sintel_archive.torrent",
+          "file": "sintel-2048-stereo.mp4",
+          "size": 282690045
+        },
+        {
+          "quality": "720p",
+          "magnet": "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=udp%3A%2F%2Fexplodie.org%3A6969&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2F",
+          "file": "Sintel.mp4"
+        }
+      ]
+    }
+  ]
+}

@@ -20,6 +20,13 @@ namespace AceEngine.App
         public string Url = "";
     }
 
+    /// <summary>A movie server of the user: address (IP:port or URL) and a name for the interface.</summary>
+    public sealed class MovieServerConfig
+    {
+        public string Name = "";
+        public string Url = "";
+    }
+
     /// <summary>
     /// App configuration. Read from a small JSON (64 KiB at most); anything not recognized is ignored.
     /// Defaults = normal user behavior; the rest (autoplay, key script, diagnostics) is for tests.
@@ -30,6 +37,7 @@ namespace AceEngine.App
         public const int MaxConfigBytes = 64 * 1024;
         public const int MaxLists = 12;
         public const int MaxProviders = 8;
+        public const int MaxMovieServers = 20;
 
         // ---------- UDP log (dlog is blocked on the TV) ----------
         public bool LogEnabled = false;
@@ -43,6 +51,12 @@ namespace AceEngine.App
         public readonly List<ListSource> Lists = new List<ListSource>();
         /// <summary>Additional search providers ("searchProviders").</summary>
         public readonly List<SearchProviderConfig> SearchProviders = new List<SearchProviderConfig>();
+
+        // ---------- Movies ----------
+        /// <summary>The user's movie servers ("movieServers"): all of them are asked at once. See AceEngine.App.Movies.ServerMovieSource.</summary>
+        public readonly List<MovieServerConfig> MovieServers = new List<MovieServerConfig>();
+        /// <summary>Also search the free films of the Internet Archive ("movieArchive").</summary>
+        public bool MovieArchive = true;
 
         // ---------- Standalone test mode ----------
         /// <summary>If not empty, the app starts playing this link directly (content_id, acestream://, magnet...).</summary>
@@ -178,6 +192,21 @@ namespace AceEngine.App
                     SearchProviders.Add(new SearchProviderConfig { Name = Clip(MiniJson.GetString(pd, "name") ?? "", 100), Url = url.Trim() });
                 }
             }
+            var movies = MiniJson.GetArray(o, "movieServers");
+            if (movies != null)
+            {
+                MovieServers.Clear();
+                foreach (var m in movies)
+                {
+                    if (MovieServers.Count >= MaxMovieServers) break;
+                    var md = MiniJson.AsObject(m);
+                    string url = md != null ? MiniJson.GetString(md, "url") : m as string;
+                    Uri parsed;
+                    if (!Movies.ServerMovieSource.TryParseAddress(url, out parsed)) continue;
+                    MovieServers.Add(new MovieServerConfig { Name = Clip((md != null ? MiniJson.GetString(md, "name") : null) ?? "", 100), Url = url.Trim() });
+                }
+            }
+            if ((b = MiniJson.GetBool(o, "movieArchive")).HasValue) MovieArchive = b.Value;
             var plat = MiniJson.GetObject(o, "platform");
             if (plat != null)
                 foreach (var kv in plat)
@@ -207,10 +236,12 @@ namespace AceEngine.App
             foreach (var l in Lists) lists.Add(new Dictionary<string, object> { { "code", l.Code }, { "name", l.Name } });
             var provs = new List<object>();
             foreach (var p in SearchProviders) provs.Add(new Dictionary<string, object> { { "name", p.Name }, { "url", p.Url } });
+            var movies = new List<object>();
+            foreach (var m in MovieServers) movies.Add(new Dictionary<string, object> { { "name", m.Name }, { "url", m.Url } });
             var o = new Dictionary<string, object>
             {
                 { "log", new Dictionary<string, object> { { "enabled", LogEnabled }, { "host", LogHost }, { "port", (long)LogPort }, { "level", LogLevel } } },
-                { "lists", lists }, { "searchProviders", provs },
+                { "lists", lists }, { "searchProviders", provs }, { "movieServers", movies }, { "movieArchive", MovieArchive },
                 { "autoPlay", AutoPlay }, { "autoPlayName", AutoPlayName }, { "autoPlaySeconds", (long)AutoPlaySeconds }, { "autoPlayExit", AutoPlayExit },
                 { "diagnosticsNetwork", DiagnosticsNetwork }, { "statsIntervalSeconds", (long)StatsIntervalSeconds }, { "keyScript", KeyScript }, { "uiDemo", UiDemo }, { "glSync", GlSync }, { "spriteBudgetMs", (long)SpriteBudgetMs }, { "gpuWarmup", GpuWarmup }, { "warmer", Warmer }, { "tsService", TsService },
                 { "uploadSlots", (long)UploadSlots }, { "uploadMaxBytesPerSec", UploadMaxBytesPerSec },

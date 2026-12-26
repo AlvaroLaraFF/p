@@ -299,12 +299,42 @@ What cannot be checked from the documentation and what to look at on the first r
 |---|---|
 | `lists` | Channel lists, merged into one: `[{"code": "<mylinkspaste code or M3U URL>", "name": "label"}]` |
 | `searchProviders` | Extra search providers: `[{"name": "…", "url": "https://…/search?q={query}"}]` |
+| `movieServers` | Your movie servers, up to 20, all asked at once: `["<ip>:8090", {"name": "home", "url": "http://<host>/api"}]`. See "Movie servers". |
+| `movieArchive` | `false` = do not search the Internet Archive (on by default). |
 | `log` | UDP log: `{"enabled": true, "host": "<pc-ip>", "port": 9999, "level": "info"}`. Off by default. `deploy.sh` turns it on and points it at the PC. |
 | `uploadMaxBytesPerSec`, `uploadSlots` | Upload limits. Users can also change the limit in Settings. |
 | `vodBufferMiB`, `liveBufferMiB`, `liveTimeshiftMiB` | Engine memory budgets. On Android the defaults depend on the device's memory (smaller on a 1 GB stick). |
 | `platform` | Options only a shell reads (see above for Android). |
 
 Users change the rest in the app's Settings screen.
+
+## Movie servers
+
+The film search (`AceEngine.App.Movies`) asks several sources at once and merges the answers: the same title and year is one entry, with the versions of all of them. Each source has 8 s, so one that is down or slow only loses its own results. There are two kinds:
+
+- **Internet Archive** (`ArchiveMovieSource`): films with a torrent and a declared public domain or Creative Commons licence. The licence is written by whoever uploads the film; nobody checks it.
+- **Your servers** (`ServerMovieSource`): to change or add one, only its address in `movieServers` changes. They answer this request:
+
+```
+GET {address}/search?title=sintel&limit=40[&year=2010][&season=1][&episode=2]
+
+{"results": [{"title": "Sintel", "year": 2010, "description": "...",
+              "releases": [{"magnet": "magnet:?xt=urn:btih:...", "file": "Sintel.mkv", "quality": "1080p", "size": 282690045}]}]}
+```
+
+`title` and one link per release are required: `magnet`, or `torrent` with the URL of a .torrent (it can be relative to the server). `file` is the path of the video inside the torrent (without it the first video is played); `year`, `season`, `episode`, `description`, `quality`, `language`, `size` (bytes) and `seeds` are optional.
+
+`tools/movie_server.py` is a working server that reads a JSON file (`tools/movies.sample.json`), without authentication: for the home network, not for the Internet. To add another kind of source, implement `IMovieSource`.
+
+```
+python3 tools/movie_server.py
+dotnet run --project src/AceEngine.Cli -- movie sintel --server 127.0.0.1:8090            # results
+dotnet run --project src/AceEngine.Cli -- movie sintel --server 127.0.0.1:8090 --play     # plays the best version: open the URL it prints
+```
+
+The app's interface does not have this search yet: only the engine and the command line.
+
+**Web seeds** (BEP 19): the engine also downloads from the HTTP servers listed by the torrent (`url-list`) or the magnet (`ws`), so a film without peers can be played. They complement the peers: while these are fast enough, the web seeds only fetch what is needed next. An address on the local network is only accepted if it is the host of one of `movieServers`.
 
 ## Logs
 

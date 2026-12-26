@@ -51,6 +51,9 @@ Usage:
                                                Search like the app's: channels from --m3u (local) and from the providers (--provider URL of a /search; --ace = Ace's central search).
       ace search <text> --ace --raw [--host URL] [--all-variants] [--page N] [--page-size N] [--timeout S]
                                                Raw signed request to the central search: HTTP status, body, response signature and decoded JSON (diagnostics).
+  ace movie <title> [--pick N [--release N] [--play]] [--year N] [--season N --episode N] [--server ADDR[,ADDR...]] [--no-archive] [--config FILE]
+                                               Searches films in the movie servers (IP:port or URL, up to 20 at once) and in the Internet Archive. --pick shows the versions of a result
+                                               and --play plays one (the best by default): it prints the local URL, to open it in a browser or in VLC.
   ace scrape <tracker> [infohash...] [--random N]   ONE batch scrape request (UDP up to 70, HTTP up to 50 infohashes) to a tracker; batch diagnostics.
       list/m3u options: --max N (probe only N)  --skip N (skip the first N)  --seconds N (maximum time, 300)  --all (also show dead and unknown)
       --no-group  --no-probe (list only)  --progress  --dns IP[,IP]  --no-doh  --doh-only  --no-announce-fallback  --no-dht-fallback
@@ -122,6 +125,7 @@ resolve/play/verify options:
             var a = new Args();
             var flags = new HashSet<string> { "--no-listen", "--no-dht", "--no-trackers", "--verbose", "-v", "--debug", "--no-pex", "--infohash", "--no-p2p", "--no-tsservice", "--json", "--dump", "--no-sign-extend", "--serve-only", "--all", "--no-group", "--no-probe", "--progress", "--no-doh", "--doh-only", "--no-announce-fallback", "--no-dht-fallback", "--stats", "--recheck-unresolved", "--ts-service", "--no-upload", "--analyze", "--log-live", "--full", "--unsigned", "--no-yourip", "--full-backoff", "--ban-non-ace", "--peer-hints", "--claim-accessible", "--advertise-cap", "--hedge", "--dht-last", "--probe", "--twice", "--tv-profile", "--legacy-live", "--check-only", "--ages", "--legacy-alive", "--compare-legacy", "--no-engine", "--stop-checker", "--resting", "--lan", "--no-checker", "--force-target", "--video" };
             foreach (var f in SearchCommands.Flags) flags.Add(f);
+            foreach (var f in MovieCommands.Flags) flags.Add(f);
             for (int i = 0; i < argv.Length; i++)
             {
                 var s = argv[i];
@@ -159,6 +163,7 @@ resolve/play/verify options:
                 case "probe": return await ProbeCmd(a);
                 case "scrape": return await ScrapeCmd(a);
                 case "search": return await SearchCmd(a);
+                case "movie": return await MovieCmd(a);
                 case "measure": return await MeasureCmd(a);
                 case "alive": return await AliveCmd(a);
                 case "idle": return await IdleCmd(a);
@@ -170,6 +175,13 @@ resolve/play/verify options:
                     Console.Error.WriteLine("unknown command: " + a.Command + "\n" + Usage);
                     return 2;
             }
+        }
+
+        private static async Task<int> MovieCmd(Args a)
+        {
+            var cts = new CancellationTokenSource();
+            Console.CancelKeyPress += (s, e) => { e.Cancel = true; cts.Cancel(); };
+            return await MovieCommands.RunAsync(string.Join(" ", a.Positional), BuildOptions(a), (k, d) => a.Get(k, d), k => a.Has(k), (vod, secs) => Ticker(vod, cts.Token, secs), cts.Token);
         }
 
         private static async Task<int> CastCmd(Args a)
