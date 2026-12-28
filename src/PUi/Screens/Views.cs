@@ -10,7 +10,7 @@ namespace PUi.Screens
     /// <summary>Playback context: the list the channel was opened from (for Channel +/-) and the position.</summary>
     public sealed class PlayContext
     {
-        public readonly IReadOnlyList<Channel> List;
+        public IReadOnlyList<Channel> List { get; private set; }
         public int Index;
         public PlayContext(IReadOnlyList<Channel> list, int index) { List = list; Index = Math.Max(0, Math.Min(index, Math.Max(0, list.Count - 1))); }
         /// <summary>It comes from other people, and there is something to say about how many; a channel of the web comes from its server.</summary>
@@ -25,6 +25,8 @@ namespace PUi.Screens
             get { return _film ?? (IsMovie ? _film = new FilmPlay { Title = new AceEngine.App.Movies.MovieTitle { Title = Current.Name } } : null); }
             set { _film = value; }
         }
+        /// <summary>Goes on as another one: the same film in another version.</summary>
+        public void Become(PlayContext other) { List = other.List; Index = other.Index; _film = other._film; }
         public Channel Peek(int delta) { return List.Count == 0 ? null : List[((Index + delta) % List.Count + List.Count) % List.Count]; }
         public bool Move(int delta) { if (List.Count < 2) return false; Index = ((Index + delta) % List.Count + List.Count) % List.Count; return true; }
         /// <summary>Jumps to a position of the list (a tap on one of the "more channels" of the phone player). false if it is the current one or out of range.</summary>

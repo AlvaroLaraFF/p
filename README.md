@@ -410,6 +410,8 @@ dotnet run --project src/AceEngine.Cli -- movie sintel --server 127.0.0.1:8090 -
 
 Of each seven addresses of a swarm about one answers. The attempts (80 at once, 4 s each) do not take the place of the connected ones (40), and the ones never tried go first. Measured with two free films, without web seeds: ready to start in 2 and 3 s, before between 4 and 12. Peers that only accept encrypted connections (MSE) are lost: the engine does not speak it, nor uTP.
 
+**What does not limit it** (measured on 2026-12-28 with the 24 first versions of a public domain film, from a home without UPnP): of 317 addresses, 283 answer neither by TCP nor by uTP. Encryption (MSE) would add 2 and uTP none, and being announced as Ace Stream or as qBittorrent is all the same to them: neither is worth adding for this. Those peers are behind a closed router, and they can only come to us if ours has an open port. Of the 24 versions 15 start, between 8 and 62 s (several at once), 3 open and do not fill, and 6 have nobody who gives the metadata. The seeds do not tell them apart, because those of most versions are not known (70 of 86): that is why they are asked ("Which versions answer").
+
 ### How long a film is waited for
 
 A swarm can go minutes without sending anything, so a film is not given up as soon as a channel (`PlaybackOptions`, all the `Vod…`): 2 min to open it, 90 s without a single byte while it loads (5 min if some peer is connected: opening it again loses them all), 3 min stopped while it plays, and three more attempts from where it was. On the PC the engine keeps up to 192 MiB and GStreamer 20 s more; it starts with 5 s of them and only stops when there is nothing left (measured: with the server silent for 90 s, it plays 28 s more, waits, and goes on when the data comes back). While a film loads, behind its title there is its own picture out of focus; the lava lamp is for the channels.
@@ -447,6 +449,22 @@ dotnet run --project src/AceEngine.Cli -- search bunny --directory 127.0.0.1:809
 ### Which version goes first
 
 `MovieText.Sort` puts first the ones in the original language of the title, then the ones in Spanish and then the rest; within each, the ones with most seeds, and those with fewer than 5 at the end. The original language comes from its card. A version that says no language is taken as original.
+
+### Which versions answer
+
+While the card of a film is open, the app asks whether somebody shares each version now (`ReleaseChecks`, `SwarmProbe`): it looks for its peers in the trackers and the DHT and asks them for the `info` of the torrent, a few KB that is checked against the hash of the link. Nothing of the film is downloaded, and one that has answered opens at once, because its `info` is kept.
+
+| Dot of the row | Means |
+|---|---|
+| Full, turquoise | Somebody gave it, or a web server has the file (`url-list`, `ws`) |
+| Hollow, amber, and the row faded | Nobody gave it in 20 s |
+| Small and faint | Not asked yet, or it could not be told |
+
+They are asked 6 at a time from the first one of the list, until 12 answer or 48 have been asked; the ones of a web server are not counted in either. It stops when the card is left or the app goes to the background, and goes on when it comes back. The ones that answer go up and the silent ones to the end (`MovieText.ByAnswer`), without putting a recording of a cinema, or one in another language, before a better one. The focus goes with its version, and on a touch screen the list does not move once a finger has gone through it.
+
+**If a version gives nothing**, the player goes on by itself with the next one in the same language, up to 5, and says so on the loading screen. The last one, or the only one, is waited for as long as always. It is left (`VersionPatience`) after 25 s without anybody, 45 s without filling (120 s if at least 100 KB/s come in: with pieces of 16 MB the percentage can be still for a minute) or at the first failure, until it has been playing for 30 s. If what fails is the player (`PlaybackStatus.PlayerFailed`), the next one is of another codec if there is one: seen on Android with a 10-bit HEVC that the device lists and cannot decode, which before was loaded again up to three times; now an H.264 one was playing 6 s later.
+
+Measured on 2026-12-28 with a public domain film: of 8 versions that answered, 7 gave their first 2 MiB within 48 s, all 8 opened in less than 4 s, and none of the 3 silent ones opened. So the dot says that there is somebody, not that it goes fast.
 
 ### In the app
 

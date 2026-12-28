@@ -265,6 +265,8 @@ namespace AceEngine.App.Tv
         public IPlaybackFactory Playback;
         /// <summary>Films: the search in the user's servers and their cards.</summary>
         public AceEngine.App.Movies.IMovieService Movies;
+        /// <summary>Tells which versions of a film somebody shares now (null = it is not looked at).</summary>
+        public AceEngine.App.Movies.IReleaseProbe Releases;
         /// <summary>The servers the app searches by itself, to make their list again from Settings (null = none).</summary>
         public AceEngine.App.IServerList Servers;
         /// <summary>Subtitles for the films (null = none).</summary>

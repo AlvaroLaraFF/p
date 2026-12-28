@@ -311,6 +311,9 @@ namespace PUi.Tests
             Assert.Equal("Episodio 2, comprobado", MovieCards.Fit(new MovieRelease { Season = 1, Episode = 2, Fit = EpisodeFit.Exact, Checked = true })); Assert.Equal("", MovieCards.Fit(r));
             Assert.Equal("Dentro de la temporada 1", MovieCards.Fit(new MovieRelease { Season = 1, Episode = 2, Fit = EpisodeFit.Inside })); Assert.Equal("Episodio sin confirmar", MovieCards.Fit(new MovieRelease { Fit = EpisodeFit.Unsure }));
             Assert.Equal("CAM (cine)", MovieCards.Details(new MovieRelease { Traits = ReleaseTraits.In("X 1968 HDCAM") }));
+            // the languages of the user go first, whatever order the site names them in
+            Assert.Equal("Audio: Castellano, Inglés, Francés, Portugués · Subtítulos: Español, Inglés, Italiano",
+                MovieCards.Speech(new MovieRelease { Traits = ReleaseTraits.InPage("<li>Idioma: Inglés, Francés, Portugués, Castellano</li><li>Subtítulos: Italiano, Inglés, Español</li>") }));
             Assert.Equal("Audio: versión original · Subtítulos: Español", MovieCards.Speech(new MovieRelease { Traits = ReleaseTraits.In("X 1968 VOSE") }));
             Assert.Equal("Audio: dual · Subtítulos: sí", MovieCards.Speech(new MovieRelease { Traits = ReleaseTraits.In("X 1968 720p Dual Subs") })); Assert.Equal("", MovieCards.Speech(new MovieRelease()));
         }

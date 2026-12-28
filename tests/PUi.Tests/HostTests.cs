@@ -184,7 +184,7 @@ namespace PUi.Tests
             e.Platform.EventObserver = e.Note;
             FakeRecents rec;
             e.Services = FakeServices.Demo(out e.Catalog, out e.Checker, out rec, out e.Playback);
-            e.Playback.Init = p => p.CallObserver = c => e.Note("player " + c);
+            e.Playback.Init = p => p.CallObserver = c => { if (!c.StartsWith("run ")) e.Note("player " + c); };      // that one comes from another thread, whenever it gets to it
             e.Services.Suspend = () => e.Note("services suspend");
             e.Services.Resume = () => e.Note("services resume");
             cfg = cfg ?? new AppConfig();

@@ -34,6 +34,8 @@ namespace AceEngine.App
         public string Error;
         /// <summary>true if the error is not fixed by retrying (unsupported codec, invalid link...).</summary>
         public bool ErrorIsFatal;
+        /// <summary>The last failure (Retry, Error) is of the player with what it was given (mostly a format or a decoder of this device), not of the engine.</summary>
+        public bool PlayerFailed;
         public int PlayerBufferPercent = -1;
         /// <summary>Non-fatal warning (e.g. the live stream has received no new pieces for a while).</summary>
         public string Warning;

@@ -83,7 +83,7 @@ namespace AceEngine.App.Tv
             services = new TvServices
             {
                 Config = cfg, Settings = settings, Catalog = catalog, Recents = recents, Checker = checker, Search = search, Network = network,
-                Movies = movies,
+                Movies = movies, Releases = new AceEngine.App.Movies.SwarmProbe(() => engine.Host),
                 Subtitles = AceEngine.App.Movies.SubtitleService.FromConfig(cfg, movies.GetDetailsAsync),
                 Watching = new AceEngine.App.Movies.WatchingStore(dataDir),
                 Playback = new PlaybackFactory(engine, hooks.Players, checker as AceEngine.Probe.IPlaybackReporter, hooks.Playback),

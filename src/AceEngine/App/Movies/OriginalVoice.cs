@@ -60,6 +60,9 @@ namespace AceEngine.App.Movies
             return _spanish.Length > 0 && _original.Length > 0 && _spanish != _original && key.Contains(" " + _spanish + " ") && !key.Contains(" " + _original + " ") ? 1 : 0;
         }
 
+        /// <summary>Both would be heard in the same language, as far as it is known.</summary>
+        public bool Alike(MovieRelease a, MovieRelease b) { return Place(a) == Place(b); }
+
         /// <summary>The language that is most likely heard, for when the file does not say it; empty if it cannot be told.</summary>
         public string Heard(MovieRelease r) { int p = Place(r); return p == 0 ? Language : p == 1 ? "es" : ""; }
     }

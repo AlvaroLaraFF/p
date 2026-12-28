@@ -60,11 +60,15 @@ namespace PUi.Core
             return (r.Fit == EpisodeFit.Exact ? "Episodio " + r.Episode : "Dentro de la temporada " + r.Season) + (r.Checked ? ", comprobado" : "");
         }
 
+        private static readonly string[] Mine = { "Castellano", "Español", "Latino", "Inglés" };
+        /// <summary>The languages of the user before the others, whatever order the site names them in: with a long list they are the ones that are looked for.</summary>
+        private static IEnumerable<string> MineFirst(IEnumerable<string> languages) { return languages.OrderBy(l => { int i = Array.IndexOf(Mine, l); return i < 0 ? Mine.Length : i; }); }
+
         /// <summary>"Audio: Castellano, Inglés · Subtítulos: Español", or empty if it does not say.</summary>
         public static string Speech(MovieRelease r)
         {
             var t = r.Traits;
-            string audio = string.Join(", ", t.Audio), subs = string.Join(", ", t.Subtitles);
+            string audio = string.Join(", ", MineFirst(t.Audio)), subs = string.Join(", ", MineFirst(t.Subtitles));
             if (t.Voices.Length > 0 && t.Audio.Count < 2) audio += audio.Length > 0 ? " (" + t.Voices + ")" : t.Voices;
             if (t.HasSubtitles && subs.Length == 0) subs = "sí";
             if (t.Burned) subs += " (incrustados)";
@@ -185,10 +189,12 @@ namespace PUi.Core
         public static void Release(UiContext u, SKCanvas c, Focusable it, MovieRelease v, double now, bool warm = false)
         {
             bool small = u.Compact;
-            string key = "mrel|" + v.Quality + "|" + Details(v) + "|" + Fit(v) + "|" + Speech(v) + "|" + File(v) + "|" + v.Seeds + "|" + v.Source;
+            string key = "mrel|" + v.Quality + "|" + Details(v) + "|" + Fit(v) + "|" + Speech(v) + "|" + File(v) + "|" + v.Seeds + "|" + v.Source + "|" + v.Answer;
             Cards.Card(u, c, it, small ? 18 : 24, now, key, 0.05f, Tokens.White(0.09f), 1, 20, 56, (cv, gx, r, f) =>
             {
                 float pad = small ? 14 : 28, qs = small ? 16 : 24, ds = small ? 14 : 19, fs = small ? 12 : 15, x = r.Left + pad, right = r.Right - pad;
+                bool dead = v.Answer == ReleaseAnswer.Silent;
+                float ink = dead ? 0.5f : 1f;                                                       // one that nobody shares is still there, but it does not call
                 string file = string.Join(" · ", new[] { Fit(v), Speech(v), File(v) }.Where(t => t.Length > 0)), details = Details(v), seeds = v.Seeds.HasValue ? v.Seeds.Value.ToString(CultureInfo.InvariantCulture) : "";
                 float lh = qs * 1.35f, fh = fs * 1.4f, top = r.Top + (r.Height - lh - fh) / 2;
                 // right: the seeds, and under them who has it
@@ -197,19 +203,30 @@ namespace PUi.Core
                 {
                     float ic = small ? 14 : 18;
                     seedsW = ic + 6 + gx.MeasureText(seeds, ds, 700);
-                    gx.DrawIcon(cv, Icons.Seeds, right - seedsW + ic / 2, top + lh / 2, ic, Tokens.Accent, 1.8f);
-                    gx.DrawText(cv, seeds, right - seedsW + ic + 6, gx.Baseline(top, lh, ds, 700), ds, 700, Tokens.TextA(0.86f));
+                    gx.DrawIcon(cv, Icons.Seeds, right - seedsW + ic / 2, top + lh / 2, ic, dead ? Tokens.TextA(0.3f) : Tokens.Accent, 1.8f);
+                    gx.DrawText(cv, seeds, right - seedsW + ic + 6, gx.Baseline(top, lh, ds, 700), ds, 700, Tokens.TextA(0.86f * ink));
                 }
                 string source = gx.Ellipsize(v.Source, fs, 600, r.Width * 0.35f);
                 float sourceW = gx.MeasureText(source, fs, 600);
-                gx.DrawText(cv, source, right - sourceW, gx.Baseline(top + lh, fh, fs, 600), fs, 600, Tokens.TextA(0.50f));
-                // left: quality and details, and under them the languages and the name of the file
+                gx.DrawText(cv, source, right - sourceW, gx.Baseline(top + lh, fh, fs, 600), fs, 600, Tokens.TextA(0.50f * ink));
+                // left: the dot, quality and details, and under them the languages and the name of the file
+                float dot = small ? 4f : 5.5f;
+                AnswerDot(gx, cv, v.Answer, x + dot, top + lh / 2, dot);
+                x += dot * 2 + (small ? 9 : 14);
                 string q = v.Quality.Length > 0 ? v.Quality : "Vídeo";
-                gx.DrawText(cv, q, x, gx.Baseline(top, lh, qs, 800), qs, 800, Tokens.Text);
+                gx.DrawText(cv, q, x, gx.Baseline(top, lh, qs, 800), qs, 800, Tokens.TextA(ink));
                 float qw = gx.MeasureText(q, qs, 800) + (small ? 10 : 18);
-                gx.DrawText(cv, gx.Ellipsize(details, ds, 600, right - seedsW - 12 - x - qw), x + qw, gx.Baseline(top, lh, ds, 600), ds, 600, Tokens.TextA(0.78f));
-                gx.DrawText(cv, gx.Ellipsize(file, fs, 500, right - sourceW - 16 - x), x, gx.Baseline(top + lh, fh, fs, 500), fs, 500, Tokens.TextA(0.50f));
+                gx.DrawText(cv, gx.Ellipsize(details, ds, 600, right - seedsW - 12 - x - qw), x + qw, gx.Baseline(top, lh, ds, 600), ds, 600, Tokens.TextA(0.78f * ink));
+                gx.DrawText(cv, gx.Ellipsize(file, fs, 500, right - sourceW - 16 - x), x, gx.Baseline(top + lh, fh, fs, 500), fs, 500, Tokens.TextA(0.50f * ink));
             }, null, 1f, true, warm, null, false);
+        }
+
+        /// <summary>Whether somebody shares it: full, as a live channel, if it answers; hollow if nobody does; faint while it is not known. The shape says it too, for who does not tell the colors apart.</summary>
+        private static void AnswerDot(Gx gx, SKCanvas c, ReleaseAnswer a, float cx, float cy, float r)
+        {
+            if (a == ReleaseAnswer.Answers) gx.FillCircle(c, cx, cy, r, Tokens.Accent);
+            else if (a == ReleaseAnswer.Silent) gx.StrokeCircle(c, cx, cy, r * 0.8f, r * 0.4f, Tokens.WithAlpha(Tokens.Warn, 0.85f));
+            else gx.FillCircle(c, cx, cy, r * 0.6f, Tokens.TextA(0.25f));
         }
     }
 }

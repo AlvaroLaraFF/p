@@ -536,6 +536,9 @@ namespace PUi.Screens
             gx.FillCircle(c, x + 3.5f, cy, 3.5f, Tokens.Accent);
             gx.DrawText(c, peers, x + 13, gx.Baseline(cy - stats / 2, stats, small, 600), small, 600, col);
             gx.DrawText(c, speed, x + w1 + 14, gx.Baseline(cy - stats / 2, stats, small, 600), small, 600, col);
+            float ny = cy + stats / 2 + 16;
+            string note = VersionNote;
+            if (note.Length > 0) foreach (var l in gx.WrapText(note, small, 600, maxW, 2)) { gx.DrawTextAligned(c, l, W / 2f, gx.Baseline(ny, stats, small, 600), small, 600, Tokens.TextA(0.78f), 0.5f); ny += stats; }
         }
 
         // ---------------------------------------------------------------- error

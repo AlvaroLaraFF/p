@@ -320,8 +320,9 @@ namespace AceEngine.Resolve
         /// 'info', gives its complete descriptor ('full'). The result is always verified against the requested infohash (InfoHashVerifier). If it is a
         /// live stream, Transport.IsLive is true and it plays like a content_id; if it is VOD, Transport.Torrent is the minimal torrent (info + trackers of the link).
         /// </summary>
+        /// <param name="askAgain">The peers are asked even if it is in the cache: what is wanted is to know whether somebody has it now.</param>
         public async Task<ResolvedTransport> ResolveInfoHashAsync(byte[] infoHash, IEnumerable<string> trackers, IEnumerable<IPEndPoint> peers,
-            CancellationToken ct, bool localCacheOnly = false, bool allowTsService = true, ResolveProfile profile = null)
+            CancellationToken ct, bool localCacheOnly = false, bool allowTsService = true, ResolveProfile profile = null, bool askAgain = false)
         {
             string ihex = Hex.ToHex(infoHash);
             var r = _opt.Resolver;
@@ -329,7 +330,7 @@ namespace AceEngine.Resolve
 
             // 1) local cache; it is checked against the infohash again when read (the cache is shared by all links and persisted on disk)
             byte[] cached;
-            if (Cache.TryGet(ihex, out cached))
+            if (!askAgain && Cache.TryGet(ihex, out cached))
             {
                 string why;
                 var ctf = InfoHashVerifier.Match(cached, infoHash, r.StrictTransport, out why);

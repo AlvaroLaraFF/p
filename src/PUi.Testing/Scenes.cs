@@ -59,7 +59,7 @@ namespace PUi.Testing
         public static readonly string[] All =
         {
             "main-loading", "main", "category-loading", "category", "search", "search-results", "settings", "settings-edit", "servers", "servers-done",
-            "player-loading", "player", "player-paused", "player-buffering", "movies", "movies-row", "movies-search", "movies-results", "movie", "series", "player-film", "player-subtitles", "player-subtitles-menu", "player-tracks", "player-sounds"
+            "player-loading", "player", "player-paused", "player-buffering", "movies", "movies-row", "movies-search", "movies-results", "movie", "movie-answers", "player-film-next", "series", "player-film", "player-subtitles", "player-subtitles-menu", "player-tracks", "player-sounds"
         };
 
         /// <summary>Extra scenes for touch devices (a finger held down, a list in the middle of a drag, the player's position bar being dragged...). Not valid on the TV.</summary>
@@ -620,6 +620,26 @@ namespace PUi.Testing
                     r.App.Push(new MovieScreen(new AceEngine.App.Movies.MovieTitle { Title = FakeMovies.Films[0].Title, Year = FakeMovies.Films[0].Year }, null));
                     r.WaitFor(() => r.App.Current.Describe().Contains("versions=3"), "the versions");
                     r.WaitPictures();
+                    break;
+                case "movie-answers":
+                case "player-film-next":
+                    r.Platform.ImmediatePost = false;
+                    r.Services.Releases = new FakeReleaseProbe { Now = v => v.Quality == "720p" ? true : v.Quality == "480p" && name == "movie-answers" ? (bool?)null : v.Quality == "480p" };
+                    r.App.Start();
+                    r.App.Push(new MovieScreen(new AceEngine.App.Movies.MovieTitle { Title = FakeMovies.Films[0].Title, Year = FakeMovies.Films[0].Year }, null));
+                    r.WaitFor(() => r.App.Current.Describe().Contains(name == "movie-answers" ? "answers=AUS" : "answers=AAS"), "the answers");
+                    if (name == "movie-answers") { r.WaitPictures(); break; }
+                    r.Platform.PressKey(UiKey.Ok);
+                    {
+                        var pb = r.Playback.Created.Last();
+                        WaitStarted(pb);
+                        pb.Push(s => { s.Phase = PlayPhase.Error; s.Error = PlaybackSession.NoSourceMessage; });
+                        r.Advance(r.Now + 0.2);
+                        pb = r.Playback.Created.Last();
+                        WaitStarted(pb);
+                        pb.Push(s => { s.Phase = PlayPhase.Buffering; s.BufferPercent = 40; s.Peers = 6; s.DownBytesPerSec = 1200 * 1024; });
+                        r.Advance(r.Now + 0.8);
+                    }
                     break;
                 case "player-film":
                 case "player-subtitles":

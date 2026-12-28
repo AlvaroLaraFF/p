@@ -461,6 +461,10 @@ namespace AceEngine.Tests.Resolve
                 Assert.True(again.Transport.IsLive);
                 Assert.Equal(ih, again.Transport.InfoHashHex);
                 Assert.Equal(asked, peer.FullRequests);
+                // who wants to know whether somebody has it now asks them again
+                var live = await r.ResolveInfoHashAsync(Hex.Parse(ih), null, null, CancellationToken.None, askAgain: true);
+                Assert.Equal("magnet", live.Source);
+                Assert.Equal(asked + 1, peer.FullRequests);
                 // and get_media_files with only the local cache also works
                 var local = await r.ResolveAsync(AceLink.Parse(ih, AceLinkKind.InfoHash), CancellationToken.None, true);
                 Assert.Equal("local_db", local.Source);

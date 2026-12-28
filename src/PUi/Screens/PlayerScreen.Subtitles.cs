@@ -43,10 +43,31 @@ namespace PUi.Screens
         public bool Burned;
         public long DurationMs;
 
+        /// <summary>Versions in the same language to go on with if this one gives nothing, best first, and how many have been left behind.</summary>
+        public readonly List<MovieRelease> Others = new List<MovieRelease>();
+        public const int MostOthers = 5;
+        public int LeftBehind;
+        /// <summary>The one before was left because the player could not with it.</summary>
+        public bool Unplayable;
+        /// <summary>What its name says of the picture (ReleaseTraits.Codec), or empty.</summary>
+        public string Codec = "";
+
+        /// <summary>The next of the Others; null if there are no more.</summary>
+        /// <param name="unplayable">The player could not with this one: better one that is not known to have the same codec.</param>
+        public PlayContext Next(bool unplayable = false)
+        {
+            if (Others.Count == 0) return null;
+            var next = (unplayable && Codec.Length > 0 ? Others.FirstOrDefault(r => r.Traits.Codec != Codec) : null) ?? Others[0];
+            var c = Open(Title, Info, next, Original);
+            c.Film.Others.AddRange(Others.Where(r => r != next)); c.Film.Unplayable = unplayable;
+            c.Film.LeftBehind = LeftBehind + 1; c.Film.PositionMs = PositionMs; c.Film.DurationMs = DurationMs; c.Film.LastSound = LastSound;
+            return c;
+        }
+
         public static PlayContext Open(MovieTitle title, MovieInfo info, MovieRelease r, string original)
         {
             var c = Open(title, info, r.Link, r.FilePath, r.Season, r.Episode, r.Quality);
-            c.Film.FileName = MovieCards.File(r); c.Film.Original = original; c.Film.Burned = r.Traits.Burned;
+            c.Film.FileName = MovieCards.File(r); c.Film.Original = original; c.Film.Burned = r.Traits.Burned; c.Film.Codec = r.Traits.Codec;
             c.Film.Spoken = new OriginalVoice(original, info == null ? "" : info.OriginalTitle, info == null ? title.Title : info.Title).Heard(r);
             return c;
         }

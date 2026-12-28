@@ -231,3 +231,23 @@ namespace PUi.Demo
         private static void Put(byte[] b, int at, int v) { for (int i = 0; i < 4; i++) b[at + i] = (byte)(v >> (8 * i)); }
     }
 }
+
+namespace PUi.Demo
+{
+    /// <summary>Who shares each version. Without Now, a question waits until Answer.</summary>
+    public sealed class FakeReleaseProbe : IReleaseProbe
+    {
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<MovieRelease, TaskCompletionSource<bool?>> Asked = new System.Collections.Concurrent.ConcurrentDictionary<MovieRelease, TaskCompletionSource<bool?>>();
+        /// <summary>Not null = the answer to all, at once.</summary>
+        public Func<MovieRelease, bool?> Now;
+
+        public void Answer(Func<MovieRelease, bool?> who) { foreach (var a in Asked) a.Value.TrySetResult(who(a.Key)); }
+
+        public async Task<bool?> AnswersAsync(MovieRelease r, CancellationToken ct)
+        {
+            if (Now != null) return Now(r);
+            var t = Asked.GetOrAdd(r, _ => new TaskCompletionSource<bool?>(TaskCreationOptions.RunContinuationsAsynchronously));
+            using (ct.Register(() => t.TrySetCanceled())) return await t.Task.ConfigureAwait(false);
+        }
+    }
+}

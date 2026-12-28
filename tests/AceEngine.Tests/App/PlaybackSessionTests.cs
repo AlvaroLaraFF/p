@@ -142,6 +142,7 @@ namespace AceEngine.Tests.App
                     await pb.RunAsync(Entry(path), "x", CancellationToken.None);
                     Assert.Equal(PlayPhase.Error, pb.Status.Phase);
                     Assert.False(pb.Status.ErrorIsFatal);
+                    Assert.True(pb.Status.PlayerFailed);
                     Assert.Equal(4, factory.Players.Count);
                     Assert.Equal(new[] { 1, 2, 3 }, retries.OrderBy(x => x).ToArray());
                     Assert.All(factory.Players, x => Assert.True(x.Disposed));

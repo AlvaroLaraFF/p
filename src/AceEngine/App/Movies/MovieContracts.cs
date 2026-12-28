@@ -34,6 +34,10 @@ namespace AceEngine.App.Movies
         /// <summary>From its .torrent, to count its seeds. Null = those of the magnet.</summary>
         internal byte[] Hash;
         internal string[] Trackers;
+        /// <summary>Its .torrent or its magnet says a web server that has it: it can be watched without anybody sharing it.</summary>
+        internal bool OnTheWeb;
+        /// <summary>Whether somebody shares it now: see ReleaseChecks.</summary>
+        public ReleaseAnswer Answer;
         /// <summary>"2160p", "1080p", "720p", "480p", "SD" or empty if unknown.</summary>
         public string Quality = "";
         /// <summary>"bluray", "web", "cam", "dvd", "tv", "remux" or empty.</summary>
@@ -250,6 +254,17 @@ namespace AceEngine.App.Movies
             voice = voice ?? new OriginalVoice("");
             return releases.OrderBy(r => Health(r) == 2).ThenBy(r => ContainerRank(r.Container) == 2).ThenBy(r => r.Traits.Cinema).ThenBy(r => r.Fit == EpisodeFit.Unsure).ThenBy(Health).ThenBy(voice.Place)
                 .ThenByDescending(r => r.Seeds ?? 0).ThenByDescending(r => Lines(r.Quality)).ThenBy(r => ContainerRank(r.Container)).ThenBy(r => r.SizeBytes ?? long.MaxValue).ToList();
+        }
+
+        /// <summary>
+        /// The ones that answer first and the ones that nobody shares last, as they are found out; the rest keeps its order. One that answers does not go before a better one because of it if it
+        /// was recorded in a cinema, may be another episode, or is in a language that is neither the original nor Spanish.
+        /// </summary>
+        /// <param name="sorted">As Sort leaves them.</param>
+        public static List<MovieRelease> ByAnswer(IEnumerable<MovieRelease> sorted, OriginalVoice voice)
+        {
+            return sorted.OrderBy(r => r.Answer == ReleaseAnswer.Silent ? 2
+                : r.Answer == ReleaseAnswer.Answers && !r.Traits.Cinema && r.Fit != EpisodeFit.Unsure && ContainerRank(r.Container) != 2 && voice.Place(r) < 2 ? 0 : 1).ToList();
         }
 
         private static int ContainerRank(string c)

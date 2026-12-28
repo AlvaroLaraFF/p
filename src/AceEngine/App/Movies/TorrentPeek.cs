@@ -57,6 +57,7 @@ namespace AceEngine.App.Movies
             r.Checked = true;
             r.Hash = meta.InfoHash;
             r.Trackers = meta.GetTrackerTiers().SelectMany(t => t).Distinct().Take(20).ToArray();
+            r.OnTheWeb = meta.GetUrlList().Count > 0;
             r.SizeBytes = file.Length;
             r.Container = MimeTypes.GetExtension(name).ToLowerInvariant();
             if (r.Quality.Length == 0) r.Quality = MovieText.QualityFromName(name);

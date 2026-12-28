@@ -35,6 +35,9 @@ namespace PUi.Screens
         private bool _asking;
         private bool _detailed;
         private List<MovieRelease> _releases;
+        /// <summary>The same ones as the service sorts them, without what is known of who shares them.</summary>
+        private List<MovieRelease> _offered;
+        private ReleaseChecks _checks;
         /// <summary>There can still be more versions.</summary>
         private bool _searching;
         private string _error;
@@ -93,9 +96,39 @@ namespace PUi.Screens
             if (!_detailed) LoadInfo();
             if (_series) { if (_open > 0 && !_episodes.ContainsKey(_open)) LoadEpisodes(_open); }
             else if (_releases == null || _searching) LoadReleases();                                      // somebody who started to watch one while there were more to come
+            else CheckReleases();
         }
 
-        public override void Leave() { base.Leave(); _cts.Cancel(); _asking = false; }
+        public override void Leave() { base.Leave(); _cts.Cancel(); _asking = false; StopChecks(); }
+        public override void Suspend() { base.Suspend(); StopChecks(); }                                   // they would start the engine again in the background
+        public override void Resume() { base.Resume(); CheckReleases(); }
+
+        // ---------------------------------------------------------------- who shares them
+        private void StopChecks() { if (_checks != null) _checks.Dispose(); _checks = null; }
+
+        /// <summary>The versions there are now, from the service. They are asked for from the first one on, and put in order as they answer.</summary>
+        private void TakeReleases(List<MovieRelease> list) { _offered = list; _releases = list == null ? null : MovieText.ByAnswer(list, Voice()); CheckReleases(); }
+
+        private void CheckReleases()
+        {
+            if (_offered == null || Ctx.Services.Releases == null) return;
+            if (_checks == null)
+            {
+                ReleaseChecks mine = null;
+                mine = _checks = new ReleaseChecks(Ctx.Services.Releases, () => Ctx.Nav.Post(() => { if (_checks == mine) OnAnswers(); }));
+            }
+            _checks.Offer(_offered);
+        }
+
+        private void OnAnswers()
+        {
+            // a finger that is already going through the list does not have it moved under it: the marks are enough
+            if (!(Ctx.TouchFirst && UserMoved)) { _releases = MovieText.ByAnswer(_offered, Voice()); Layout(); }
+            Ctx.Nav.Invalidate();
+        }
+
+        private string Original { get { return _info != null && _info.OriginalLanguage.Length > 0 ? _info.OriginalLanguage : _askedWith != null ? _askedWith.OriginalLanguage : ""; } }
+        private OriginalVoice Voice() { return new OriginalVoice(Original, _info == null ? "" : _info.OriginalTitle, _info == null ? _title.Title : _info.Title); }
 
         // ---------------------------------------------------------------- data
         private void LoadInfo()
@@ -163,7 +196,7 @@ namespace PUi.Screens
                         var res = await movies.FindReleasesAsync(info, title.Season, title.Episode, some =>
                         {
                             some = some.Where(CanBeWatched).ToList();
-                            if (some.Count > 0) Ctx.Nav.Post(() => { if (ct.IsCancellationRequested || !_searching || _releases != null && _releases.Count > some.Count) return; _releases = some; Layout(); Ctx.Nav.Invalidate(); });
+                            if (some.Count > 0) Ctx.Nav.Post(() => { if (ct.IsCancellationRequested || !_searching || _releases != null && _releases.Count > some.Count) return; TakeReleases(some); Layout(); Ctx.Nav.Invalidate(); });
                         }, ct).ConfigureAwait(false);
                         down = MovieCards.Down(res.Sources);
                         if (res.Sources.Count == 0) error = "No hay ningún servidor configurado";
@@ -176,7 +209,7 @@ namespace PUi.Screens
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
                 catch (Exception ex) { AceLog.Warn("ui", "film versions: " + ex.Message); error = "No se han podido pedir las versiones: " + ex.Message; }
-                Ctx.Nav.Post(() => { if (ct.IsCancellationRequested) return; _searching = false; _releases = error == null ? list : null; _error = error; Layout(); Ctx.Nav.Invalidate(); });
+                Ctx.Nav.Post(() => { if (ct.IsCancellationRequested) return; _searching = false; TakeReleases(error == null ? list : null); _error = error; Layout(); Ctx.Nav.Invalidate(); });
             });
         }
 
@@ -228,10 +261,11 @@ namespace PUi.Screens
             float rowH = MovieCards.ReleaseHeight(Ctx), gap = Ctx.Compact ? 10 : 14;
 
             string focusId = Focused != null && !RailFocused ? Focused.Id : null;
+            var chosen = focusId != null && UserMoved ? Focused.Tag as MovieRelease : null;                // the focus goes with its version when the order changes; if nobody has touched it, with the best one
             Content.Clear(); _rows.Clear();
             int n = _releases == null ? 0 : _releases.Count;
             for (int i = 0; i < n; i++)
-                _rows.Add(new Focusable { Id = "release:" + i, Group = "rows", FocusScale = 1.012f, Tag = i, R = new SKRect(rx, _rowsY + i * (rowH + gap), rx + rw, _rowsY + i * (rowH + gap) + rowH) });
+                _rows.Add(new Focusable { Id = "release:" + i, Group = "rows", FocusScale = 1.012f, Tag = _releases[i], R = new SKRect(rx, _rowsY + i * (rowH + gap), rx + rw, _rowsY + i * (rowH + gap) + rowH) });
             float bottom = _rowsY + n * (rowH + gap);
             if (_series && _detailed) bottom = LayoutSeasons(rx, rx + rw);
             Content.AddRange(_rows);
@@ -247,7 +281,7 @@ namespace PUi.Screens
             if (Content.Count == 0) { if (!RailFocused && Focused != null) { Focused.SetFocused(false, Ctx.Now, true); Focused = null; } return; }
             if (RailFocused && UserMoved) return;
             if (!RailFocused) Focused = null;
-            SetFocus(Content.FirstOrDefault(f => f.Id == focusId) ?? Content[0], Ctx.Now, true);
+            SetFocus((chosen == null ? null : Content.FirstOrDefault(f => f.Tag == chosen)) ?? Content.FirstOrDefault(f => f.Id == focusId) ?? Content[0], Ctx.Now, true);
             // the first version is in view with the page at its top: the synopsis is not scrolled away before it can be read
             if (focusId == null && Content[0].R.Bottom + Scroll.Margin <= Scroll.ViewBottom) Scroll.Snap(0);
         }
@@ -275,7 +309,7 @@ namespace PUi.Screens
         protected override void Activate(Focusable item)
         {
             if (item == _retry && _series) { _error = null; _detailed = false; LoadInfo(); Layout(); return; }
-            if (item == _retry) { _releases = null; LoadReleases(); return; }
+            if (item == _retry) { StopChecks(); TakeReleases(null); LoadReleases(); return; }
             if (item.Tag is EpisodeInfo) { Ctx.Nav.Push(new MovieScreen(_info, (EpisodeInfo)item.Tag)); return; }
             if (item.Tag is KeyValuePair<int, int>)
             {
@@ -286,20 +320,31 @@ namespace PUi.Screens
                 Layout(); Ctx.Nav.Invalidate();
                 return;
             }
-            var v = _releases[(int)item.Tag];
-            string original = _info != null && _info.OriginalLanguage.Length > 0 ? _info.OriginalLanguage : _askedWith != null ? _askedWith.OriginalLanguage : "";
-            var play = FilmPlay.Open(_title, _info, v, original);
+            var v = (MovieRelease)item.Tag;
+            var play = FilmPlay.Open(_title, _info, v, Original);
+            var voice = Voice();
+            play.Film.Others.AddRange(_releases.Where(r => r != v && r.Answer != ReleaseAnswer.Silent && !r.Traits.Cinema && voice.Alike(r, v)).Take(FilmPlay.MostOthers));
             play.Film.PositionMs = Ctx.Services.Watching.PositionOf(_title, _info);
             Ctx.Nav.Push(new PlayerScreen(play));
         }
 
         // ---------------------------------------------------------------- drawing
-        private bool Loading { get { return _series ? !_detailed || _asking : _searching; } }
+        /// <summary>With so many without an answer and none with one, it is not only the versions.</summary>
+        private const int NobodyAnswers = 5;
+        private bool Checking { get { return _checks != null && _checks.Busy; } }
+        private bool Loading { get { return _series ? !_detailed || _asking : _searching || Checking; } }
 
         private string Heading()
         {
             if (_series) return !_detailed ? "Cargando las temporadas…" : _asking ? "Cargando los episodios…" : _info.Seasons.Length == 0 ? "" : _info.Seasons.Length == 1 ? "1 temporada" : _info.Seasons.Length + " temporadas";
-            if (_releases != null) return MovieCards.Where(_releases) + (_searching ? ". Buscando más…" : "");
+            if (_releases != null)
+            {
+                int ok = _releases.Count(r => r.Answer == ReleaseAnswer.Answers), dead = _releases.Count(r => r.Answer == ReleaseAnswer.Silent);
+                if (ok == 0 && dead >= NobodyAnswers && !Checking) return Ctx.Compact ? "No responde ninguna: ¿será la conexión?" : "No responde ninguna de las " + dead + " comprobadas: puede ser tu conexión";
+                string many = _releases.Count == 1 ? "1 versión" : _releases.Count + " versiones", now = ok == 0 ? "" : ok == 1 ? " · 1 responde" : " · " + ok + " responden";
+                if (now.Length == 0) return MovieCards.Where(_releases) + (_searching ? ". Buscando más…" : "");
+                return many + now + (_searching && !Ctx.Compact ? ". Buscando más…" : "");
+            }
             if (!Loading) return "";
             int n = _locate ? Ctx.Services.Movies.SourceNames.Count : 0;
             return n == 0 ? "Buscando versiones…" : "Buscando en " + (n == 1 ? Ctx.Services.Movies.SourceNames[0] : n + " servidores") + "…";
@@ -307,7 +352,8 @@ namespace PUi.Screens
 
         private void DrawRow(SKCanvas c, Focusable f, double now, bool warm = false)
         {
-            if (f.Tag is int) { MovieCards.Release(Ctx, c, f, _releases[(int)f.Tag], now, warm); return; }
+            var v = f.Tag as MovieRelease;
+            if (v != null) { MovieCards.Release(Ctx, c, f, v, now, warm); return; }
             var e = f.Tag as EpisodeInfo;
             if (e != null) { MovieCards.Line(Ctx, c, f, e.Number + ". " + (e.Title.Length > 0 ? e.Title : "Episodio " + e.Number), e.RuntimeMinutes > 0 ? MovieCards.Runtime(e.RuntimeMinutes) : "", false, false, now, warm); return; }
             var s = (KeyValuePair<int, int>)f.Tag;
@@ -412,6 +458,6 @@ namespace PUi.Screens
             return new SKRect(Ctx.Style.Main.Left, Scroll.ViewTop, Ctx.Style.Main.Right, Ctx.Style.Main.Bottom);
         }
 
-        public override string Describe() { return base.Describe() + (_series ? " seasons=" + (_info.Seasons.Length) + " open=" + _open : "") + " versions=" + (_releases == null ? "-" : _releases.Count.ToString()) + (_error != null ? " error=" + _error : "") + (_detailed ? "" : " asking"); }
+        public override string Describe() { return base.Describe() + (_series ? " seasons=" + (_info.Seasons.Length) + " open=" + _open : "") + " versions=" + (_releases == null ? "-" : _releases.Count + (_releases.Any(r => r.Answer != ReleaseAnswer.Unknown) ? " answers=" + string.Concat(_releases.Select(r => r.Answer.ToString()[0])) : "")) + (_error != null ? " error=" + _error : "") + (_detailed ? "" : " asking"); }
     }
 }

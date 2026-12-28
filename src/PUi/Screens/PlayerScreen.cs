@@ -42,6 +42,7 @@ namespace PUi.Screens
         /// <summary>The film was opened before: as soon as it plays it goes to where it was (PlayContext.PositionMs).</summary>
         private bool _resume;
         private readonly WatchTracker _watch = new WatchTracker();
+        private readonly VersionPatience _patience = new VersionPatience();
         private SKImage _mockBlob; private float _mockPad;
 
         public PlayerScreen(PlayContext pc) { _pc = pc; }
@@ -91,7 +92,7 @@ namespace PUi.Screens
             _panel.Snap(0); _panelShown = false; _drewEmpty = false; _loadBar.Snap(0.05f); _veil.Snap(0); _scrim.Snap(0);
             _latest = new PlaybackStatus { Phase = PlayPhase.Resolving, Name = ch.Name };
             _statusDirty = true;
-            _watch.Reset();
+            _watch.Reset(); _patience.Reset();
             var pb = _ctx.Services.Playback.Create();
             _pb = pb;
             var cts = new CancellationTokenSource(); _cts = cts;
@@ -189,6 +190,7 @@ namespace PUi.Screens
                 if (before != _ctl.Mode) _drewEmpty = false;
                 if (_ctl.Movie && st != null) { NotePosition(st, now); if (UpdateMovie(st)) return FrameDemand.Full; }
             }
+            if (_ctl.Movie && _pc.Film.Others.Count > 0 && _patience.IsOver(_ctl.Status, now)) { NextVersion(); return FrameDemand.Full; }
             _ctl.Tick(now);
             if (_ctl.Movie) UpdateSubtitle(now);
             if (_subsOpen && (_ctl.Mode == PlayerMode.Loading || _ctl.Mode == PlayerMode.Error)) _subsOpen = false;
@@ -220,6 +222,25 @@ namespace PUi.Screens
             // nothing to see: one last empty (transparent) frame and then zero cost
             if (!_drewEmpty) return FrameDemand.Full;
             return MockVideo ? FrameDemand.Ambient : FrameDemand.Idle;
+        }
+
+        /// <summary>This version gives nothing: another one takes its place, from the same point.</summary>
+        private void NextVersion()
+        {
+            var next = _pc.Film.Next(_ctl.Status.PlayerFailed);
+            AceLog.Info("ui", "the version gives nothing (" + _ctl.Status.Phase + ", peers " + _ctl.Status.Peers + ", " + _ctl.Status.BufferPercent + " %" + (_ctl.Status.Error == null ? "" : ", " + _ctl.Status.Error) + "): going on with another one");
+            _pc.Become(next);
+            StartChannel();
+        }
+
+        /// <summary>For the loading screen, or empty.</summary>
+        private string VersionNote
+        {
+            get
+            {
+                int n = _pc.IsMovie && _pc.Film != null ? _pc.Film.LeftBehind : 0;
+                return n == 0 ? "" : (_pc.Film.Unplayable ? "Esa versión no se ha podido reproducir" : n == 1 ? "Esa versión no respondía" : n + " versiones no han arrancado") + ": probando otra" + (_pc.Current.Quality.Length > 0 ? ", " + _pc.Current.Quality : "");
+            }
         }
 
         /// <summary>A film: remembers where it is, goes back there if it had been opened before, and at the end returns to its card (true).</summary>
@@ -318,6 +339,8 @@ namespace PUi.Screens
             x += w1 + 28;
             gx.DrawIcon(c, Icons.ArrowDown, x + 9, cy, 18, col, 2f);
             gx.DrawText(c, speed, x + 24, gx.Baseline(cy - stats / 2, stats, 17, 600), 17, 600, col);
+            string note = VersionNote;
+            if (note.Length > 0) gx.DrawTextAligned(c, note, Tokens.W / 2f, gx.Baseline(cy + stats / 2 + 22, 28, 20, 600), 20, 600, Tokens.TextA(0.78f), 0.5f);
         }
 
         /// <summary>Behind the title: a film has its own picture, out of focus; a channel, the lamp.</summary>

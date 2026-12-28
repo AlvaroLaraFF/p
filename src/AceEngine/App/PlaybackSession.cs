@@ -506,7 +506,7 @@ namespace AceEngine.App
                 var ct = cts.Token;
                 _entry = entry;
                 _lastPositionMs = 0;
-                Update(s => { s.Name = name ?? entry.Name ?? ""; s.Phase = PlayPhase.Resolving; s.Error = null; s.Retry = 0; s.ErrorIsFatal = false; s.TimeshiftWindowMs = 0; s.BehindLiveMs = 0; });
+                Update(s => { s.Name = name ?? entry.Name ?? ""; s.Phase = PlayPhase.Resolving; s.Error = null; s.Retry = 0; s.ErrorIsFatal = false; s.PlayerFailed = false; s.TimeshiftWindowMs = 0; s.BehindLiveMs = 0; });
                 try
                 {
                     while (true)
@@ -637,7 +637,7 @@ namespace AceEngine.App
 
                 // ---- 3. player ----
                 string failure = null;
-                bool fatal = false;
+                bool fatal = false, byPlayer = false;
                 bool reopening = false;
                 TimeSpan? back = req != null ? req.Back : null;                  // without a request (start or retry after a failure) always at live
                 string playUrl = url;
@@ -713,7 +713,7 @@ namespace AceEngine.App
                                     tcsFail = new TaskCompletionSource<PlayerFailure>(TaskCreationOptions.RunContinuationsAsynchronously);
                                     continue;
                                 }
-                                failure = f.Message; fatal = f.Fatal; break;
+                                failure = f.Message; fatal = f.Fatal; byPlayer = true; break;
                             }
                             if (done == tcsEnd.Task)
                             {
@@ -801,7 +801,7 @@ namespace AceEngine.App
                     }
                     finally { lock (_gate) { if (_wake == wake) _wake = null; } }
                 }
-                catch (PlayerFailure pf) { failure = pf.Message; fatal = pf.Fatal; }
+                catch (PlayerFailure pf) { failure = pf.Message; fatal = pf.Fatal; byPlayer = true; }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) when (!(ex is NotSupportedException)) { failure = ex.GetType().Name + ": " + ex.Message; }
                 finally { await DisposePlayerAsync().ConfigureAwait(false); }
@@ -818,6 +818,7 @@ namespace AceEngine.App
                 // ---- 5. retry ----
                 failures++;
                 AceLog.Warn(Tag, "failure " + failures + ": " + failure);
+                Update(s => s.PlayerFailed = byPlayer);
                 int max = isLive ? _opt.MaxLiveRetries : _opt.MaxVodRetries;
                 if (fatal) { SetPhase(PlayPhase.Error, failure, true); return; }
                 if (failures > max) { SetPhase(PlayPhase.Error, failure, false); return; }
