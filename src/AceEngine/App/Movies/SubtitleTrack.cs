@@ -77,6 +77,13 @@ namespace AceEngine.App.Movies
             return null;
         }
 
+        /// <summary>The last text before that instant; before all of them, the first.</summary>
+        public string LastAt(long ms)
+        {
+            int i = _cues.FindLastIndex(c => c.StartMs <= ms);
+            return _cues.Count == 0 ? null : _cues[Math.Max(0, i)].Text;
+        }
+
         public SubtitleTrack Retimed(double scale, long offsetMs)
         {
             return new SubtitleTrack(_cues.Select(c => new SubtitleCue { StartMs = (long)(c.StartMs * scale) + offsetMs, EndMs = (long)(c.EndMs * scale) + offsetMs, Text = c.Text }));

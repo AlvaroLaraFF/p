@@ -235,6 +235,8 @@ namespace AceEngine.App.Tv
         /// </summary>
         public readonly Dictionary<string, string> SubtitleFor = new Dictionary<string, string>(StringComparer.Ordinal) { { "es", "" }, { AnyForeign, "es" } };
         public const string AnyForeign = "*";
+        /// <summary>Their color, background, size and place.</summary>
+        public readonly SubtitleStyle SubtitleStyle = new SubtitleStyle();
 
         /// <summary>The language of the subtitles with that sound; empty = none.</summary>
         public string SubtitlesWith(string sound)

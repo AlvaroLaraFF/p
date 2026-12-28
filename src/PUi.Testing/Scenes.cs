@@ -59,7 +59,7 @@ namespace PUi.Testing
         public static readonly string[] All =
         {
             "main-loading", "main", "category-loading", "category", "search", "search-results", "settings", "settings-edit", "servers", "servers-done",
-            "player-loading", "player", "player-paused", "player-buffering", "movies", "movies-row", "movies-search", "movies-results", "movie", "movie-answers", "player-film-next", "series", "player-film", "player-subtitles", "player-subtitles-menu", "player-tracks", "player-sounds"
+            "player-loading", "player", "player-paused", "player-buffering", "movies", "movies-row", "movies-search", "movies-results", "movie", "movie-answers", "player-film-next", "series", "player-film", "player-subtitles", "player-subtitles-menu", "player-subtitles-look", "player-tracks", "player-sounds"
         };
 
         /// <summary>Extra scenes for touch devices (a finger held down, a list in the middle of a drag, the player's position bar being dragged...). Not valid on the TV.</summary>
@@ -158,6 +158,19 @@ namespace PUi.Testing
                 if (Platform.Capabilities.HasTouch) TapTarget("subs:0"); else Platform.PressKey(UiKey.Ok);
                 WaitFor(() => App.Current.Describe().Contains("subtitle=1"), "the subtitle");
                 if (!leaveOpen) { Platform.PressKey(UiKey.Back); Advance(Now + 6); }
+            }
+
+            /// <summary>With the menu of the subtitles open: to how they look.</summary>
+            public void SubtitleLook()
+            {
+                if (Platform.Capabilities.HasTouch) TapTarget("subs:look");
+                else
+                {
+                    for (int i = 0; i < 12; i++) Platform.PressKey(UiKey.Up);
+                    for (int i = 0; i < 12 && !App.Current.Describe().Contains(" row=look"); i++) Platform.PressKey(UiKey.Down);
+                    Platform.PressKey(UiKey.Ok);
+                }
+                Advance(Now + 0.3);
             }
 
             /// <summary>Draws until no picture is missing, and gives them time to appear.</summary>
@@ -644,6 +657,7 @@ namespace PUi.Testing
                 case "player-film":
                 case "player-subtitles":
                 case "player-subtitles-menu":
+                case "player-subtitles-look":
                 case "player-tracks":
                 case "player-sounds":
                     {
@@ -661,8 +675,14 @@ namespace PUi.Testing
                             pb.Tracks = new FakeTracks();
                             r.OpenSubtitles();
                             if (name == "player-sounds") { if (touch) r.TapTarget("subs:sounds"); else { for (int i = 0; i < 4; i++) r.Platform.PressKey(UiKey.Up); r.Platform.PressKey(UiKey.Left); r.Platform.PressKey(UiKey.Down); } }
-                            else { if (touch) { while (!r.App.Current.TouchTargets().Any(t => t.Id == "subs:3")) r.TapTarget("subs:more"); r.TapTarget("subs:3"); } else { for (int i = 0; i < 6; i++) r.Platform.PressKey(UiKey.Down); r.Platform.PressKey(UiKey.Ok); } r.WaitFor(() => r.App.Current.Describe().Contains(" subtitle="), "the subtitle"); }
+                            else { if (touch) { while (!r.App.Current.TouchTargets().Any(t => t.Id == "subs:3")) r.TapTarget("subs:more"); r.TapTarget("subs:3"); } else { for (int i = 0; i < 4; i++) r.Platform.PressKey(UiKey.Down); r.Platform.PressKey(UiKey.Ok); } r.WaitFor(() => r.App.Current.Describe().Contains(" subtitle="), "the subtitle"); }
                             r.Advance(r.Now + 0.4);
+                        }
+                        else if (name == "player-subtitles-look")
+                        {
+                            var look = r.Services.Settings.SubtitleStyle;
+                            look.Color = SubtitleColor.Yellow; look.Back = SubtitleBack.SoftBlack; look.StepSize(1); look.StepPosition(2);
+                            r.PickSubtitles(true); r.SubtitleLook();
                         }
                         else if (name != "player-film") r.PickSubtitles(name == "player-subtitles-menu");
                         break;

@@ -102,6 +102,13 @@ namespace AceEngine.App.Tv
                     var to = kv.Value as string;
                     if (to != null && (kv.Key == UserSettings.AnyForeign || IsLanguage(kv.Key)) && (to.Length == 0 || IsLanguage(to))) s.SubtitleFor[kv.Key] = to;
                 }
+            var style = MiniJson.GetObject(o, "subtitleStyle");
+            if (style != null)
+            {
+                double size, position;
+                bool sized = TryNumber(style, "size", out size), placed = TryNumber(style, "position", out position);
+                s.SubtitleStyle.Read(MiniJson.GetString(style, "color"), MiniJson.GetString(style, "back"), sized ? size : (double?)null, placed ? position : (double?)null);
+            }
             double kbps;
             if (TryNumber(o, "uploadKBps", out kbps)) s.UploadKBps = NearestUploadKBps(kbps);
             else
@@ -150,7 +157,8 @@ namespace AceEngine.App.Tv
                 { "version", (long)SettingsVersion }, { "onlyLive", s.OnlyLive }, { "minResolution", (long)ChannelResolution.NormalizeStep(s.MinResolution) }, { "language", ChannelLanguages.Normalize(s.Language) },
                 { "uploadKBps", (long)NearestUploadKBps(s.UploadKBps) },
                 { "upnpEnabled", s.UpnpEnabled }, { "aceSearchEnabled", s.AceSearchEnabled },
-                { "subtitleFor", s.SubtitleFor.ToDictionary(kv => kv.Key, kv => (object)kv.Value) }
+                { "subtitleFor", s.SubtitleFor.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "subtitleStyle", s.SubtitleStyle.ToJson() }
             };
             return MiniJson.Stringify(o, true);
         }

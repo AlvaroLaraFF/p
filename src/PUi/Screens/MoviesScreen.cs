@@ -272,8 +272,7 @@ namespace PUi.Screens
             if (Ctx.Compact) c.ClipRect(new SKRect(Ctx.Style.Main.Left, _statusY - 4, Ctx.Style.Main.Right, Ctx.Style.Main.Bottom + 8));
             c.Translate(0, -sy);
             if (!Ctx.Compact) DrawField(c, now);
-            if (_results.Count == 0 && _status.Length == 0) DrawIntro(c);
-            else
+            if (_status.Length > 0)
             {
                 float size = Ctx.Compact ? 13 : 18;
                 Ctx.Gx.DrawText(c, Ctx.Gx.Ellipsize(_status, size, 600, _right - _left), _left + (Ctx.Compact ? 4 : 0), Ctx.Gx.Baseline(_statusY, _statusH, size, 600), size, 600, Tokens.TextA(0.62f));
@@ -287,26 +286,6 @@ namespace PUi.Screens
 
         private static readonly MovieTitle NoTitle = new MovieTitle();
         private void DrawResult(SKCanvas c, Result r, double now) { MovieCards.Poster(Ctx, c, r.Item, r.Title ?? NoTitle, r.Info, now, _captionH); }
-
-        /// <summary>With nothing typed: where it is going to be looked for.</summary>
-        private void DrawIntro(SKCanvas c)
-        {
-            var gx = Ctx.Gx;
-            bool small = Ctx.Compact;
-            float size = small ? 14 : 20, lh = size * 1.6f, y = _statusY + (small ? 4 : 8);
-            var names = Movies == null ? new string[0] : Movies.SourceNames;
-            var lines = new List<string>();
-            if (Movies != null && Movies.HasInfo) lines.Add("Escribe el título de cualquier película o serie");
-            lines.Add(names.Count == 0 ? "No hay ningún servidor configurado (movieServers o serverDirectory en config.json)" : "Se mira si está en: " + string.Join(", ", names.Take(5)) + (names.Count > 5 ? " y " + (names.Count - 5) + " más" : ""));
-            lines.Add("Para ir a un episodio, escribe la temporada y el episodio: «título 1x02»");
-            if (Movies != null && Movies.HasInfo) lines.Add(Movies.InfoNotice);
-            foreach (var line in lines)
-                foreach (var l in gx.WrapText(line, size, 600, _right - _left - 8, 3))
-                {
-                    gx.DrawText(c, l, _left + 4, gx.Baseline(y, lh, size, 600), size, 600, Tokens.TextA(0.55f));
-                    y += lh;
-                }
-        }
 
         protected override SKRect? ContentClip(Focusable f, double now)
         {

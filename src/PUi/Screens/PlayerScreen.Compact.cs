@@ -234,7 +234,7 @@ namespace PUi.Screens
                     DrawBufferRingIn(c, now, veil, g.Video, 36, 10, 15, 12);
                     c.Restore();
                 }
-                DrawSubtitle(c, (g.Video.Left + g.Video.Right) / 2, g.Video.Bottom - 8, _ctx.Style.Phone ? 16 : 22, g.Video.Width - 32);
+                DrawSubtitle(c, g.Video, (g.Video.Left + g.Video.Right) / 2, 8, 0, 0, _ctx.Style.Phone ? 16 : 22, g.Video.Width - 32);
                 if (p > 0.01f) DrawPageHud(c, g, now, p);
             }
             else
@@ -249,13 +249,14 @@ namespace PUi.Screens
                     gx.FillRR(c, sl, 0, Tokens.C(5, 6, 12, 0.10f * veil));
                     DrawBufferRingIn(c, now, veil, new SKRect(0, 0, _ctx.CW, _ctx.CH), 52, 14, 20, 14);
                 }
-                DrawSubtitleOver(c, _ctx.CW, _ctx.CH - 24 - (_subsOpen ? 0 : p * (_ctx.CH - 24 - g.Bar.Top + 12)), 24, _ctx.CW * 0.8f, 16);
+                if (_subsOpen) DrawSubtitleMenu(c, now);
+                DrawSubtitle(c, new SKRect(0, 0, _ctx.CW, _ctx.CH), _ctx.CW / 2, OverMargin, _subsOpen ? 0 : p, g.Bar.Top - 12, OverSize, _ctx.CW * 0.8f);
                 if (p > 0.01f && !_subsOpen) DrawOverlayHud(c, g, now, p);
             }
-            if (_subsOpen) DrawSubtitleMenu(c, now);
+            if (_subsOpen && g.Page) DrawSubtitleMenu(c, now);
             DrawPress(c, now);
             if (mode == PlayerMode.Error) DrawErrorCard(c, now);
-            _drewEmpty = g.Page ? false : p <= 0.01f;
+            _drewEmpty = !g.Page && p <= 0.01f && !Fading(now);
             _drewStatic = true;
         }
 

@@ -207,7 +207,7 @@ namespace PUi.Screens
             _scrim.Set(_ctl.Mode == PlayerMode.Paused ? 1 : 0, now, 0.25);
 
             if (_ctl.Mode == PlayerMode.Loading) return FrameDemand.Ambient;
-            bool anim = _panel.Active(now) || _veil.Active(now) || _scrim.Active(now) || _loadBar.Active(now) || _press.Active(now) || _scrub;
+            bool anim = Fading(now) || _scrub;
             if (anim) { _drewEmpty = false; return FrameDemand.Full; }
             if (_subDirty) return FrameDemand.Full;
             if (_subsOpen) return FrameDemand.Ambient;                                  // the ring of its focus, the spinner
@@ -223,6 +223,9 @@ namespace PUi.Screens
             if (!_drewEmpty) return FrameDemand.Full;
             return MockVideo ? FrameDemand.Ambient : FrameDemand.Idle;
         }
+
+        /// <summary>Something is coming or going: the frame drawn now is not the last one. Without this the loading ring stayed over the film, almost transparent, until something else was drawn.</summary>
+        private bool Fading(double now) { return _panel.Active(now) || _veil.Active(now) || _scrim.Active(now) || _loadBar.Active(now) || _press.Active(now); }
 
         /// <summary>This version gives nothing: another one takes its place, from the same point.</summary>
         private void NextVersion()
@@ -288,12 +291,12 @@ namespace PUi.Screens
             float veil = _veil.Value(now);
             if (veil > 0.01f) { gx.FillRR(c, new SKRect(0, 0, Tokens.W, Tokens.H), 0, Tokens.C(5, 6, 12, 0.10f * veil)); DrawBufferRing(c, now, veil); }
             float p = _panel.Value(now);
-            DrawSubtitleOver(c, Tokens.W, Tokens.H - 64 - (_subsOpen ? 0 : p * (Geom(gx).Panel.Height + 20)), 46, 1500, Hud);
-            if (p > 0.01f && !_subsOpen) DrawHud(c, now, p);
             if (_subsOpen) DrawSubtitleMenu(c, now);
+            DrawSubtitle(c, new SKRect(0, 0, Tokens.W, Tokens.H), Tokens.W / 2, OverMargin, _subsOpen ? 0 : p, Tokens.H - 84 - Geom(gx).Panel.Height, OverSize, 1500);
+            if (p > 0.01f && !_subsOpen) DrawHud(c, now, p);
             DrawPress(c, now);
             if (mode == PlayerMode.Error) DrawErrorCard(c, now);
-            _drewEmpty = p <= 0.01f;
+            _drewEmpty = p <= 0.01f && !Fading(now);
             _drewStatic = true;
         }
 

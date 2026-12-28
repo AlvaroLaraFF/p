@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AceEngine.App;
 using AceEngine.App.Movies;
+using AceEngine.App.Tv;
 using AceEngine.Sources;
 using PUi.Core;
 using PUi.Demo;
@@ -422,6 +423,8 @@ namespace PUi.Tests
             ScriptedPlayback pb;
             var r = Film(out pb, Device.PhoneLandscape);
             r.PickSubtitles(true);
+            Assert.True(Has(r, "subs:0") && Has(r, "subs:4") && !Has(r, "subs:more"), "above the usual subtitles there is room for the five");
+            r.Services.Settings.SubtitleStyle.Size = 160; r.Services.Settings.SubtitleStyle.Position = SubtitleStyle.HighestPosition;
             Assert.True(Has(r, "subs:0") && !Has(r, "subs:4"));
             var seen = new System.Collections.Generic.HashSet<int>();
             for (int turn = 0; turn < 6 && (turn == 0 || !Has(r, "subs:0")); turn++)
@@ -553,12 +556,224 @@ namespace PUi.Tests
             var r = Film(out pb);
             var tracks = new FakeTracks(); pb.Tracks = tracks;
             r.OpenSubtitles();
-            for (int i = 0; i < 3; i++) Press(r, UiKey.Up);
+            for (int i = 0; i < 4; i++) Press(r, UiKey.Up);
             Press(r, UiKey.Left);
             Assert.True(Says(r, " menu=sounds"), r.App.Current.Describe());
             Press(r, UiKey.Down); Press(r, UiKey.Ok);
             Assert.Equal(1, tracks.Sound);                                    // Spanish goes first
             Assert.False(Says(r, " menu"), r.App.Current.Describe());
+        }
+
+        // ---------------------------------------------------------------- how the subtitles look
+        /// <summary>The box with the pixels of that color in the picture (nothing else in the scene has it), or empty.</summary>
+        private static SkiaSharp.SKRectI Where(Scenes.Rig r, SkiaSharp.SKColor color, double part = 0.45)
+        {
+            var box = new SkiaSharp.SKRectI(int.MaxValue, int.MaxValue, -1, -1);
+            int width; SKColor[] all;
+            using (var bmp = r.Render(r.Now + 0.1)) { width = bmp.Width; all = bmp.Pixels; }
+            for (int y = 0; y < all.Length / width; y++) for (int x = 0; x < width * part; x++)      // at the left of the menu
+                    if (all[y * width + x] == color) box = new SkiaSharp.SKRectI(Math.Min(box.Left, x), Math.Min(box.Top, y), Math.Max(box.Right, x), Math.Max(box.Bottom, y));
+            return box.Right < 0 ? SkiaSharp.SKRectI.Empty : box;
+        }
+
+        [Fact]
+        public void TheLookOfTheSubtitlesIsChosenWithTheRemoteAndSeenAtOnce()
+        {
+            ScriptedPlayback pb;
+            var r = Film(out pb);
+            int saves = 0; r.Services.SaveSettings = () => saves++;
+            var look = r.Services.Settings.SubtitleStyle;
+            r.PickSubtitles(true);
+            pb.Push(s => { s.PositionMs = 601000; s.Phase = PlayPhase.Paused; }); r.Advance(r.Now + 0.1);
+            r.SubtitleLook();
+            Assert.True(Says(r, " menu=style"), r.App.Current.Describe());
+            var yellow = SubtitleLook.Text(SubtitleColor.Yellow);
+            Assert.True(Where(r, yellow).IsEmpty);
+            Press(r, UiKey.Right);
+            Assert.Equal(SubtitleColor.Yellow, look.Color); Assert.Equal(1, saves);
+            var usual = Where(r, yellow);
+            Assert.False(usual.IsEmpty);
+
+            Press(r, UiKey.Down); Press(r, UiKey.Left);                       // the background: the last one
+            Assert.Equal(SubtitleBack.Blue, look.Back); Assert.False(Where(r, SubtitleLook.Back(SubtitleBack.Blue)).IsEmpty);
+            Press(r, UiKey.Down); Press(r, UiKey.Right);
+            var big = Where(r, yellow);
+            Assert.Equal(130, look.Size); Assert.True(big.Height > usual.Height * 1.2 && Math.Abs(big.Bottom - usual.Bottom) < 25, usual + " " + big);
+            Press(r, UiKey.Down); Press(r, UiKey.Right); Press(r, UiKey.Right);
+            Assert.Equal(2, look.Position); Assert.InRange(big.Bottom - Where(r, yellow).Bottom, 60, 90);
+            for (int i = 0; i < 4; i++) Press(r, UiKey.Left);
+            Assert.Equal(-1, look.Position); Assert.True(Where(r, yellow).Bottom > big.Bottom);
+
+            Press(r, UiKey.Down); Press(r, UiKey.Ok);
+            Assert.True(look.IsUsual && Where(r, yellow).IsEmpty);
+            Press(r, UiKey.Back);                                             // it is inside the subtitles: back to them
+            Assert.True(Says(r, " menu row=look"), r.App.Current.Describe());
+            Press(r, UiKey.Ok); Press(r, UiKey.Up); Press(r, UiKey.Ok);       // and with the title
+            Assert.True(Says(r, " menu row=look"), r.App.Current.Describe());
+            Press(r, UiKey.Back);
+            Assert.False(Says(r, " menu"));
+            Assert.Empty(Seeks(pb));
+        }
+
+        [Fact]
+        public void TheLookIsChosenWithTheFingerAndAnExampleIsSeenWithoutSubtitles()
+        {
+            foreach (var device in new[] { Device.Phone, Device.PhoneLandscape, Device.Tablet, Device.TabletPortrait })
+            {
+                ScriptedPlayback pb;
+                var r = Film(out pb, device);
+                var look = r.Services.Settings.SubtitleStyle;
+                r.OpenSubtitles(); TapOn(r, "subs:look");
+                foreach (var id in new[] { "color", "back", "size", "position" }) TapOn(r, "subs:" + id + ":plus");
+                Assert.True(look.Color == SubtitleColor.Yellow && look.Back == SubtitleBack.SoftBlack && look.Size == 130 && look.Position == 1, device.Name);
+                int yellow = 0;
+                using (var bmp = r.Render(r.Now + 0.1)) foreach (var p in bmp.Pixels) if (p == SubtitleLook.Text(SubtitleColor.Yellow)) yellow++;
+                Assert.True(yellow > 300, device.Name + " " + yellow);
+                TapOn(r, "subs:color:minus"); Assert.Equal(SubtitleColor.White, look.Color);
+                TapOn(r, "subs:usual"); Assert.True(look.IsUsual);
+                TapOn(r, "subs:style"); Assert.True(!Says(r, "=style") && Says(r, " menu") && Has(r, "subs:look"));
+            }
+        }
+
+        [Fact]
+        public void HoweverHighTheyAreTheyDoNotLeaveThePicture()
+        {
+            ScriptedPlayback pb;
+            var r = Film(out pb, Device.Phone);
+            var look = r.Services.Settings.SubtitleStyle;
+            r.PickSubtitles(true); TapOn(r, "subs:look");
+            look.Color = SubtitleColor.Yellow; look.Size = 160; look.Position = SubtitleStyle.HighestPosition;
+            float unit = 0; var box = new SkiaSharp.SKRectI();
+            using (var bmp = r.Render(r.Now + 0.1)) unit = bmp.Width / r.Platform.Screen.CanvasLogicalWidth;
+            box = Where(r, SubtitleLook.Text(SubtitleColor.Yellow));
+            Assert.False(box.IsEmpty);
+            Assert.True(box.Bottom / unit < r.App.Current.TouchTargets().First(t => t.Id == "subs:box").Rect.Top, "over the picture and not over the menu");
+        }
+
+        [Fact]
+        public void BetweenTwoSentencesTheLastOneStaysWhileTheirLookIsChosen()
+        {
+            ScriptedPlayback pb;
+            var r = Film(out pb);
+            r.Services.Settings.SubtitleStyle.Color = SubtitleColor.Yellow;
+            var yellow = SubtitleLook.Text(SubtitleColor.Yellow);
+            Action<long> at = ms => { pb.Push(s => { s.PositionMs = ms; s.Phase = PlayPhase.Paused; }); r.Advance(r.Now + 0.1); };
+            r.PickSubtitles(true);
+            at(601000); r.SubtitleLook();
+            var said = Where(r, yellow, 1);
+            Assert.False(said.IsEmpty);
+            at(604500);
+            Assert.True(Says(r, "text=''"), r.App.Current.Describe());
+            Assert.Equal(said, Where(r, yellow, 1));                          // not an example in its place: it looked like two subtitles at the same time
+            Press(r, UiKey.Back);
+            Assert.True(Where(r, yellow, 1).IsEmpty);
+        }
+
+        [Fact]
+        public void ChangingTheLookLeavesNothingOfTheOneBefore()
+        {
+            bool mock = PlayerScreen.MockVideo;
+            PlayerScreen.MockVideo = false;
+            try
+            {
+                foreach (var device in new[] { null, Device.PhoneLandscape, Device.Phone, Device.Tablet })
+                {
+                    ScriptedPlayback pb;
+                    var r = Film(out pb, device);
+                    var look = r.Services.Settings.SubtitleStyle; look.Color = SubtitleColor.Red;
+                    r.PickSubtitles(true); r.SubtitleLook();
+                    pb.Push(s => { s.PositionMs = 601000; s.Phase = PlayPhase.Playing; });
+                    using (var screen = r.Render(r.Now + 0.1))                        // the same canvas all the time, as on a device
+                    using (var canvas = new SKCanvas(screen))
+                    {
+                        Func<SubtitleColor, int> count = c => screen.Pixels.Count(p => p == SubtitleLook.Text(c));
+                        Assert.True(count(SubtitleColor.Red) > 200, r.App.Current.Describe());
+                        look.Color = SubtitleColor.Yellow; look.StepPosition(3); look.StepSize(1);
+                        for (int i = 1; i < 10; i++) if (r.App.NeedsFrame(r.Now + i * 0.05)) r.App.Draw(canvas, null, r.Now + i * 0.05, screen.Width, screen.Height);
+                        Assert.True(count(SubtitleColor.Yellow) > 200);
+                        Assert.Equal(0, count(SubtitleColor.Red));
+                    }
+                }
+            }
+            finally { PlayerScreen.MockVideo = mock; }
+        }
+
+        [Fact]
+        public void NothingStaysOverTheFilmWhenTheLoadingRingGoes()
+        {
+            bool mock = PlayerScreen.MockVideo;
+            PlayerScreen.MockVideo = false;
+            try
+            {
+                foreach (var device in new[] { null, Device.PhoneLandscape })
+                    foreach (double step in new[] { 0.045, 0.16, 0.3 })                   // a frame that takes long: the next one is already after the end of the fade
+                {
+                    ScriptedPlayback pb;
+                    var r = Film(out pb, device);
+                    r.Advance(r.Now + 8);
+                    pb.Push(s => { s.Phase = PlayPhase.Buffering; s.BufferPercent = 60; });
+                    using (var screen = r.Render(r.Now + 1))
+                    using (var canvas = new SKCanvas(screen))
+                    {
+                        Assert.Contains(screen.Pixels, p => p.Alpha > 0);
+                        pb.Push(s => s.Phase = PlayPhase.Playing);
+                        for (int i = 1; i * step < 8; i++)                                // as the app does it: it is only drawn when the screen asks for it
+                        {
+                            double t = r.Now + i * step;
+                            if (r.App.NeedsFrame(t)) r.App.Draw(canvas, null, t, screen.Width, screen.Height);
+                        }
+                        Assert.DoesNotContain(screen.Pixels, p => p.Alpha > 0);
+                    }
+                }
+            }
+            finally { PlayerScreen.MockVideo = mock; }
+        }
+
+        private static List<SKColor> Column(Scenes.Rig r, float x, int from, float unit)
+        {
+            using (var bmp = r.Render(r.Now + 0.1)) return Enumerable.Range(from, bmp.Height - from).Select(y => bmp.GetPixel((int)Math.Min(bmp.Width - 1, x * unit), y)).ToList();
+        }
+
+        [Fact]
+        public void TheMenuNeitherMovesTheSubtitlesNorCoversThem()
+        {
+            foreach (var device in new[] { null, Device.PhoneLandscape, Device.Tablet, Device.Phone })
+                foreach (int size in new[] { 100, 160 })
+                {
+                    ScriptedPlayback pb;
+                    var r = Film(out pb, device);
+                    string at = (device == null ? "tv" : device.Name) + " " + size + " ";
+                    r.Services.Settings.SubtitleStyle.Color = SubtitleColor.Red; r.Services.Settings.SubtitleStyle.Size = size;
+                    var red = SubtitleLook.Text(SubtitleColor.Red);
+                    r.PickSubtitles(true);
+                    pb.Push(s => { s.PositionMs = 601000; s.Phase = PlayPhase.Playing; }); r.Advance(r.Now + 0.1);
+                    var open = Where(r, red, 1);
+                    float unit; using (var bmp = r.Render(r.Now + 0.1)) unit = bmp.Width / r.Platform.Screen.CanvasLogicalWidth;
+                    Assert.True(Says(r, " menu") && !open.IsEmpty, at + r.App.Current.Describe());
+                    if (device != null)
+                    {
+                        var box = r.App.Current.TouchTargets().First(t => t.Id == "subs:box").Rect;
+                        float bar = device.Insets.Top;
+                        Assert.True((open.Top - bar) / unit > box.Bottom || (open.Bottom - bar) / unit < box.Top, at + open + " " + box);
+                    }
+                    var below = Column(r, 1700, open.Top - 8, unit);
+                    r.Platform.PressKey(UiKey.Back); r.Advance(r.Now + 6);
+                    pb.Push(s => s.PositionMs = 601000); r.Advance(r.Now + 0.1);
+                    Assert.True(Says(r, " text='") && !Says(r, " menu"), at + r.App.Current.Describe());
+                    Assert.Equal(open, Where(r, red, 1));
+                    if (device == null) Assert.Equal(below, Column(r, 1700, open.Top - 8, unit));        // no touch targets to ask: under the menu there is only the picture
+                }
+        }
+
+        [Fact]
+        public void AnyColorCanBeReadOnAnyBackground()
+        {
+            foreach (SubtitleColor c in Enum.GetValues(typeof(SubtitleColor)))
+            {
+                Assert.True(SubtitleLook.Contrast(SubtitleLook.Text(c), SubtitleLook.Edge(c)) >= 4.5, c.ToString());
+                foreach (SubtitleBack b in Enum.GetValues(typeof(SubtitleBack)))
+                    Assert.True(SubtitleLook.NeedsEdge(c, b) || SubtitleLook.Contrast(SubtitleLook.Text(c), SubtitleLook.Back(b)) >= 4.5, c + " on " + b);
+            }
         }
 
         /// <summary>The voices of the example subtitles, each one that much later: a changing tone while somebody talks and nothing between sentences.</summary>

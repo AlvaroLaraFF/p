@@ -100,16 +100,22 @@ namespace PUi.Screens
         private const int DelayStepMs = 250, MaxDelayMs = 120000, QuickSteps = 8;
         /// <summary>How far from the last time it listened it does it again: another cut or a slightly different speed is noticed with the hours.</summary>
         private const long ListenAgainMs = 10 * 60000;
-        private enum SubRow { Delay, Voices, Off, Inside, Languages, Choice, More, Retry, Sound }
+        /// <summary>A step of the place of the subtitles, of the height of the picture.</summary>
+        private const float PositionStep = 0.035f;
+        private const float LineHeight = 1.28f;
+        private enum SubRow { Delay, Voices, Off, Inside, Languages, Choice, More, Retry, Sound, Look, Color, Back, Size, Position, Usual }
+        /// <summary>Style is not a tab: it is inside Texts, behind its row, and the title goes back.</summary>
+        private enum MenuTab { Sounds, Texts, Style }
 
         private bool _subsOpen, _subsBusy, _subDirty;
-        private bool _menuSounds, _allLanguages;
+        private bool _allLanguages;
+        private MenuTab _tab = MenuTab.Texts;
         private CancellationTokenSource _voicesCts;
         private bool _listening;
         private SubtitleChoice _loading;
         private long _listenedAt = -1;
         private int _steps, _stepDir; private double _stepAt;
-        private string _subsNote = "", _subText;
+        private string _subsNote = "", _subText, _lastText;
         private int _subsFocus, _subsFirst;
         private CancellationTokenSource _subsCts;
         private long _posBase; private double _posAt;
@@ -121,8 +127,8 @@ namespace PUi.Screens
         private void ResetSubtitles()
         {
             if (_subsCts != null) _subsCts.Cancel();
-            StopListening(); _listenedAt = -1; _menuSounds = _allLanguages = false;
-            _subsCts = null; _subsOpen = _subsBusy = false; _subText = null; _subsNote = ""; _posBase = 0; _posAt = 0; _tracksSet = false; _playsSince = -1; _wanted = null;
+            StopListening(); _listenedAt = -1; _allLanguages = false; _tab = MenuTab.Texts;
+            _subsCts = null; _subsOpen = _subsBusy = false; _subText = _lastText = null; _subsNote = ""; _posBase = 0; _posAt = 0; _tracksSet = false; _playsSince = -1; _wanted = null;
         }
 
         /// <summary>For the log and the tests.</summary>
@@ -133,7 +139,7 @@ namespace PUi.Screens
                 var f = _pc.Film;
                 var t = Tracks;
                 return f == null ? "" : (t != null ? " sounds=" + t.Sounds.Count + " sound=" + t.Sound + " texts=" + t.Texts.Count : "") + (_listening ? " listening" : "")
-                    + (f.InsideText >= 0 ? " inside=" + f.InsideText + " delay=" + f.SubtitleDelayMs + " text='" + (_subText ?? "").Replace("\n", " / ") + "'" : "") + (f.Found != null ? " subs=" + f.Found.Choices.Count : "") + (f.Subtitle != null ? " subtitle=" + f.Chosen.FileId + " delay=" + f.SubtitleDelayMs + " text='" + (_subText ?? "").Replace("\n", " / ") + "'" : "") + (_subsOpen ? " menu" + (_menuSounds ? "=sounds" : "") + (_subsBusy ? " busy" : "") + (_subsNote.Length > 0 ? " note='" + _subsNote + "'" : "") : "");
+                    + (f.InsideText >= 0 ? " inside=" + f.InsideText + " delay=" + f.SubtitleDelayMs + " text='" + (_subText ?? "").Replace("\n", " / ") + "'" : "") + (f.Found != null ? " subs=" + f.Found.Choices.Count : "") + (f.Subtitle != null ? " subtitle=" + f.Chosen.FileId + " delay=" + f.SubtitleDelayMs + " text='" + (_subText ?? "").Replace("\n", " / ") + "'" : "") + (_subsOpen ? " menu" + (_tab == MenuTab.Sounds ? "=sounds" : InLook ? "=style" : "") + (_subsFocus >= 0 && _subsFocus < SubRows().Count ? " row=" + SubRows()[_subsFocus].Key.ToString().ToLowerInvariant() : "") + (_subsBusy ? " busy" : "") + (_subsNote.Length > 0 ? " note='" + _subsNote + "'" : "") : "");
             }
         }
 
@@ -159,31 +165,40 @@ namespace PUi.Screens
             string text = !shown ? null : film.InsideText >= 0 ? tracks == null ? null : tracks.TextAt(at) : film.Subtitle == null ? null : film.Subtitle.Track.At(at);
             if (shown && film.Subtitle != null && !_listening && film.SubtitleDelayMs == 0 && (film.Subtitle.Sync == SubtitleSync.Unknown || film.Subtitle.Sync == SubtitleSync.Voices)
                 && (_listenedAt < 0 || Math.Abs(FilmNow(now) - _listenedAt) > ListenAgainMs)) Listen();
+            if (text != null) _lastText = text; else if (_lastText == null && shown && film.Subtitle != null) _lastText = film.Subtitle.Track.LastAt(at);
             if (text != _subText) { _subText = text; _subDirty = true; }
         }
 
-        /// <summary>The text over the whole picture: at the bottom, above the panel if it is up, or beside the menu.</summary>
-        private void DrawSubtitleOver(SKCanvas c, float w, float bottom, float size, float width, float margin)
-        {
-            if (!_subsOpen) { DrawSubtitle(c, w / 2, bottom, size, width); return; }
-            float right = SubGeom(1).Box.Left;
-            DrawSubtitle(c, (margin + right) / 2, bottom, size, right - 2 * margin);
-        }
-
-        /// <summary>The text centered on cx, its last line ending at 'bottom'.</summary>
-        private void DrawSubtitle(SKCanvas c, float cx, float bottom, float size, float width)
+        /// <summary>The text centered on cx, as the user wants it. Its place moves in steps of the height of the picture, never out of it, and with the panel up (panel = 1) it stays above it.</summary>
+        /// <param name="margin">From the last line to the bottom, in the usual place.</param>
+        private void DrawSubtitle(SKCanvas c, SKRect picture, float cx, float margin, float panel, float panelTop, float size, float width)
         {
             _subDirty = false;
-            if (_subText == null) return;
+            // while their look is chosen there is always something to see: between two sentences the last one stays (another text in its place would look like two subtitles at the same time)
+            string text = _subText ?? (_subsOpen && InLook ? _lastText ?? "Así se ven los subtítulos" : null);
+            if (text == null) return;
             var gx = _ctx.Gx;
-            var lines = _subText.Split('\n').SelectMany(l => gx.WrapText(l, size, 700, width, 3)).ToList();
-            float lh = size * 1.28f, y = bottom - lines.Count * lh, o = Math.Max(1.2f, size * 0.06f);
-            var black = Tokens.C(0, 0, 0, 0.85f);
+            var style = _ctx.Services.Settings.SubtitleStyle;
+            size *= style.Size / 100f;
+            float padX = style.Back == SubtitleBack.None ? 0 : size * 0.4f;
+            var lines = text.Split('\n').SelectMany(l => gx.WrapText(l, size, 700, width - 2 * padX, 3)).ToList();
+            float lh = size * LineHeight, o = Math.Max(1.2f, size * 0.06f), padY = size * 0.12f, edge = 4 + padY, tall = lines.Count * lh;
+            float bottom = Math.Min(picture.Bottom - edge, picture.Bottom - margin - style.Position * PositionStep * picture.Height);
+            bottom += panel * (Math.Min(bottom, panelTop) - bottom);
+            bottom = Math.Max(bottom, picture.Top + edge + tall);
+            float y = bottom - tall;
+            if (style.Back != SubtitleBack.None)
+            {
+                float half = lines.Max(l => gx.MeasureText(l, size, 700)) / 2 + padX;
+                gx.FillRR(c, new SKRect(cx - half, y - padY, cx + half, bottom + padY), size * 0.2f, SubtitleLook.Back(style.Back));
+            }
+            var ink = SubtitleLook.Text(style.Color); var line = SubtitleLook.Edge(style.Color);
+            bool edged = SubtitleLook.NeedsEdge(style.Color, style.Back);
             foreach (var l in lines)
             {
                 float b = gx.Baseline(y, lh, size, 700);
-                for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) if (dx != 0 || dy != 0) gx.DrawTextAligned(c, l, cx + dx * o, b + dy * o, size, 700, black, 0.5f);
-                gx.DrawTextAligned(c, l, cx, b, size, 700, SKColors.White, 0.5f);
+                if (edged) for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) if (dx != 0 || dy != 0) gx.DrawTextAligned(c, l, cx + dx * o, b + dy * o, size, 700, line, 0.5f);
+                gx.DrawTextAligned(c, l, cx, b, size, 700, ink, 0.5f);
                 y += lh;
             }
         }
@@ -250,7 +265,7 @@ namespace PUi.Screens
             if (choice != null) LoadSubtitle(choice);
         }
 
-        private void NoSubtitle() { var film = _pc.Film; _loading = null; film.Subtitle = null; film.Chosen = null; film.InsideText = -1; film.SubtitleDelayMs = 0; StopListening(); }
+        private void NoSubtitle() { var film = _pc.Film; _loading = null; _lastText = null; film.Subtitle = null; film.Chosen = null; film.InsideText = -1; film.SubtitleDelayMs = 0; StopListening(); }
         private void ShowInside(int index) { NoSubtitle(); _pc.Film.InsideText = index; }
 
         /// <summary>The user has chosen: from now on, with this sound, these subtitles (empty = none).</summary>
@@ -308,7 +323,7 @@ namespace PUi.Screens
         private void OpenSubtitles()
         {
             _subsOpen = true; _subsNote = ""; _subsFirst = 0; _allLanguages = false;
-            if (!HasSounds) _menuSounds = false;
+            if (!HasSounds || InLook) _tab = MenuTab.Texts;
             FocusOnChosen();
             var film = _pc.Film; var tracks = Tracks;
             if (film.Found == null && (_ctx.Services.Subtitles != null || tracks == null || tracks.Texts.Count == 0)) FindSubtitles();
@@ -319,13 +334,37 @@ namespace PUi.Screens
         {
             var film = _pc.Film; var tracks = Tracks; var rows = SubRows();
             int at = rows.FindIndex(r => r.Key == SubRow.Sound ? tracks.Sound == r.Value : r.Key == SubRow.Inside ? film.InsideText == r.Value : r.Key == SubRow.Choice && film.Chosen != null && film.Found.Choices[r.Value] == film.Chosen);
-            _subsFocus = Math.Max(0, at >= 0 ? at : rows.FindIndex(r => r.Key == SubRow.Inside || r.Key == SubRow.Choice));
+            _subsFocus = at >= 0 ? at : FirstToChoose(rows);
         }
 
-        private void ShowTab(bool sounds)
+        /// <summary>The first subtitle or sound; if there is none, what can be done about it.</summary>
+        private static int FirstToChoose(List<KeyValuePair<SubRow, int>> rows)
         {
-            if (!HasSounds || _menuSounds == sounds) return;
-            _menuSounds = sounds; _allLanguages = false; _subsFirst = 0;
+            int at = rows.FindIndex(r => r.Key == SubRow.Choice || r.Key == SubRow.Inside || r.Key == SubRow.Sound);
+            return Math.Max(0, at >= 0 ? at : rows.FindIndex(r => r.Key == SubRow.Retry));
+        }
+
+        private List<MenuTab> Tabs { get { return InLook ? new List<MenuTab> { MenuTab.Style } : HasSounds ? new List<MenuTab> { MenuTab.Sounds, MenuTab.Texts } : new List<MenuTab>(); } }
+        private bool InLook { get { return _tab == MenuTab.Style; } }
+
+        private void OpenLook()
+        {
+            _tab = MenuTab.Style; _subsFocus = 0; _subDirty = true;
+            _ctx.Nav.Invalidate();
+        }
+
+        private void CloseLook()
+        {
+            _tab = MenuTab.Texts; _subDirty = true;
+            _subsFocus = Math.Max(0, SubRows().FindIndex(r => r.Key == SubRow.Look));
+            _ctx.Nav.Invalidate();
+        }
+
+        private void ShowTab(MenuTab tab)
+        {
+            if (_tab == tab || !Tabs.Contains(tab)) return;
+            _tab = tab; _allLanguages = false; _subsFirst = 0;
+            _subsFocus = Math.Min(_subsFocus, SubRows().Count - 1);
             _ctx.Nav.Invalidate();
         }
 
@@ -339,7 +378,26 @@ namespace PUi.Screens
             return (some.Any(t => place(t) <= mine.Count) ? some : all.ToList()).OrderBy(place).ThenBy(t => t.Title.IndexOf("forz", StringComparison.OrdinalIgnoreCase) >= 0 || t.Title.IndexOf("forced", StringComparison.OrdinalIgnoreCase) >= 0).ToList();       // only the signs: after the whole one
         }
 
-        private void CloseSubtitles() { _subsOpen = false; _drewEmpty = false; _ctl.ShowPanel(_ctx.Now); _ctx.Nav.Invalidate(); }
+        /// <summary>One of the rows of how they look.</summary>
+        private void StepStyle(SubRow row, int dir)
+        {
+            var s = _ctx.Services.Settings.SubtitleStyle;
+            switch (row)
+            {
+                case SubRow.Color: s.StepColor(dir); break;
+                case SubRow.Back: s.StepBack(dir); break;
+                case SubRow.Size: s.StepSize(dir); break;
+                case SubRow.Position: s.StepPosition(dir); break;
+                default: s.Reset(); break;
+            }
+            _subDirty = true;
+            if (_ctx.Services.SaveSettings != null) _ctx.Services.SaveSettings();
+            _ctx.Nav.Invalidate();
+        }
+
+        private static bool IsStyle(SubRow row) { return row == SubRow.Color || row == SubRow.Back || row == SubRow.Size || row == SubRow.Position; }
+
+        private void CloseSubtitles() { _subsOpen = false; _subDirty = true; _drewEmpty = false; _ctl.ShowPanel(_ctx.Now); _ctx.Nav.Invalidate(); }
 
         /// <summary>Runs something of the subtitles in the background and gives back its result on the interface thread, unless the film was left meanwhile.</summary>
         private void SubtitleWork<T>(Func<ISubtitleService, CancellationToken, Task<T>> work, Action<T> done)
@@ -384,7 +442,7 @@ namespace PUi.Screens
                 if (list.Choices.Count == 0) { film.Found = null; _subsNote = "No hay subtítulos"; }
                 if (_wanted != null) LoadWanted();
                 var tracks = Tracks;                                         // with some already on the list, whoever is moving through it stays where they are
-                if (!_menuSounds && _subsFocus >= 0 && (tracks == null || tracks.Texts.Count == 0)) _subsFocus = Math.Max(0, SubRows().FindIndex(r => r.Key == SubRow.Choice));
+                if (_tab == MenuTab.Texts && _subsFocus >= 0 && (tracks == null || tracks.Texts.Count == 0)) _subsFocus = FirstToChoose(SubRows());
             });
         }
 
@@ -395,9 +453,9 @@ namespace PUi.Screens
             SubtitleWork((s, ct) => s.LoadAsync(film.Found, choice, ct), loaded =>
             {
                 if (_loading != choice) return;                              // meanwhile another one was chosen, or none
-                film.Chosen = choice; film.Subtitle = loaded; film.SubtitleDelayMs = 0; film.InsideText = -1;
+                _lastText = null; film.Chosen = choice; film.Subtitle = loaded; film.SubtitleDelayMs = 0; film.InsideText = -1;
                 StopListening(); _listenedAt = -1;
-                if (!_menuSounds) _subsFocus = 0;                            // on the correction, in case it is needed
+                if (_tab == MenuTab.Texts) _subsFocus = 0;                            // on the correction, in case it is needed
             });
         }
 
@@ -424,7 +482,8 @@ namespace PUi.Screens
                 items.AddRange(some.Select(t => new KeyValuePair<SubRow, int>(kind, t.Index)));
                 if (some.Count < all.Count) items.Add(new KeyValuePair<SubRow, int>(SubRow.Languages, all.Count - some.Count));
             };
-            if (_menuSounds) { if (tracks != null) list(SubRow.Sound, tracks.Sounds, tracks.Sound); }
+            if (InLook) { foreach (var k in new[] { SubRow.Color, SubRow.Back, SubRow.Size, SubRow.Position, SubRow.Usual }) add(k, 0); return rows; }
+            if (_tab == MenuTab.Sounds) { if (tracks != null) list(SubRow.Sound, tracks.Sounds, tracks.Sound); }
             else
             {
                 if (film.Subtitle != null || film.InsideText >= 0)
@@ -433,6 +492,7 @@ namespace PUi.Screens
                     if (film.Subtitle != null && CanListen) add(SubRow.Voices, 0);
                     add(SubRow.Off, 0);
                 }
+                add(SubRow.Look, 0);
                 if (tracks != null) list(SubRow.Inside, tracks.Texts, film.InsideText);
                 if (film.Found != null) items.AddRange(film.Found.Choices.Select((c, i) => new KeyValuePair<SubRow, int>(SubRow.Choice, i)));
                 else if (!_subsBusy) items.Add(new KeyValuePair<SubRow, int>(SubRow.Retry, 0));
@@ -467,9 +527,12 @@ namespace PUi.Screens
                         if (Heard() != before) SubtitlesForTheSound();
                         CloseSubtitles(); break;
                     }
+                case SubRow.Color: case SubRow.Back: case SubRow.Size: case SubRow.Position: StepStyle(row.Key, 1); break;
+                case SubRow.Usual: StepStyle(row.Key, 0); break;
+                case SubRow.Look: OpenLook(); break;
                 case SubRow.Languages: _allLanguages = true; break;
                 case SubRow.Retry: FindSubtitles(); break;
-                case SubRow.More: _subsFirst = row.Value; _subsFocus = Math.Max(0, SubRows().FindIndex(r => r.Key == SubRow.Choice || r.Key == SubRow.Inside || r.Key == SubRow.Sound)); break;
+                case SubRow.More: _subsFirst = row.Value; _subsFocus = FirstToChoose(SubRows()); break;
                 case SubRow.Choice: if (!_subsBusy) { Remember(film.Found.Choices[row.Value].Language); LoadSubtitle(film.Found.Choices[row.Value]); } break;
             }
             _ctx.Nav.Invalidate();
@@ -481,51 +544,84 @@ namespace PUi.Screens
             var row = _subsFocus >= 0 && _subsFocus < rows.Count ? (KeyValuePair<SubRow, int>?)rows[_subsFocus] : null;
             switch (key)
             {
-                case UiKey.Back: CloseSubtitles(); return;
-                case UiKey.Up: _subsFocus = Math.Max(HasSounds ? -1 : 0, _subsFocus - 1); break;                    // -1 = the tabs
+                case UiKey.Back: if (InLook) CloseLook(); else CloseSubtitles(); return;
+                case UiKey.Up: _subsFocus = Math.Max(Tabs.Count > 0 ? -1 : 0, _subsFocus - 1); break;                    // -1 = the tabs, or the title that goes back
                 case UiKey.Down: _subsFocus = Math.Max(0, Math.Min(rows.Count - 1, _subsFocus + 1)); break;
-                case UiKey.Left: case UiKey.Right: if (_subsFocus < 0) ShowTab(key == UiKey.Left); else if (row.HasValue && row.Value.Key == SubRow.Delay) MoveDelay(key == UiKey.Left ? -1 : 1); break;
-                case UiKey.Ok: if (row.HasValue) DoSubRow(row.Value); break;
+                case UiKey.Left: case UiKey.Right:
+                    {
+                        int dir = key == UiKey.Left ? -1 : 1;
+                        var tabs = Tabs;
+                        if (_subsFocus < 0 && InLook) { if (dir < 0) CloseLook(); }
+                        else if (_subsFocus < 0) ShowTab(tabs[Math.Max(0, Math.Min(tabs.Count - 1, tabs.IndexOf(_tab) + dir))]);
+                        else if (row.HasValue && row.Value.Key == SubRow.Delay) MoveDelay(dir);
+                        else if (row.HasValue && IsStyle(row.Value.Key)) StepStyle(row.Value.Key, dir);
+                        break;
+                    }
+                case UiKey.Ok: if (row.HasValue) DoSubRow(row.Value); else if (InLook) CloseLook(); break;
                 case UiKey.PlayPause: case UiKey.Play: case UiKey.Pause: Perform(_ctl.OnKey(key, _ctx.Now)); break;
             }
             _ctx.Nav.Invalidate();
         }
 
         // ---------------------------------------------------------------- the menu's layout
-        private struct SGeo { public SKRect Box; public float RowsY, RowH, Pad, Title, Size, Small, Radius; public int Fit; public SKRect Minus, Plus; }
+        private struct SGeo { public SKRect Box; public float RowsY, RowH, Pad, Title, Size, Small, Radius; public int Fit, Columns; }
 
         /// <summary>Only what went wrong is told: how the subtitles were put in their place is not the business of whoever watches.</summary>
-        private bool HasNote { get { return _subsNote.Length > 0 && !_menuSounds; } }
+        private bool HasNote { get { return _subsNote.Length > 0 && _tab == MenuTab.Texts; } }
 
-        /// <summary>With so many rows (0 = as many as fit).</summary>
+        /// <summary>Over the picture: the size of the text and what it leaves below, as the drawing has them.</summary>
+        private float OverSize { get { return Compact ? 24 : 46; } }
+        private float OverMargin { get { return Compact ? 24 : 64; } }
+
+        /// <summary>
+        /// With so many rows (0 = as many as fit). Over the picture it is at the top, and it ends above two lines of subtitles: they stay where they are, with their whole width, while something is
+        /// chosen. Where that leaves few rows (a phone on its side) they go in two columns.
+        /// </summary>
         private SGeo SubGeom(int rows)
         {
-            var g = new SGeo();
-            float head, bottom;
-            if (!Compact)
+            var g = new SGeo { Columns = 1 };
+            float head, bottom, w;
+            if (!Compact) { g.RowH = 76; g.Pad = 28; g.Title = 30; g.Size = 22; g.Small = 17; g.Radius = 36; head = HasNote ? 116 : 90; w = 760; }
+            else { g.RowH = 48; g.Pad = 16; g.Title = 18; g.Size = 15; g.Small = 12; g.Radius = 24; head = HasNote ? 68 : 54; w = Math.Min(_ctx.CW - 24, PageLayout ? 600 : 460); }
+            if (PageLayout)
             {
-                g.RowH = 76; g.Pad = 28; g.Title = 30; g.Size = 22; g.Small = 17; g.Radius = 36; head = HasNote ? 116 : 90;
-                g.Box = new SKRect(Tokens.W - Hud - 760, 64, Tokens.W - Hud, 0); bottom = Tokens.H - 64;
+                g.Box = new SKRect((_ctx.CW - w) / 2, _ctx.Style.VideoHeight + 8, (_ctx.CW + w) / 2, 0);        // under the picture
+                bottom = _ctx.CH - 12;
             }
             else
             {
-                float w = Math.Min(_ctx.CW - 24, PageLayout ? 600 : 460);
-                g.RowH = 48; g.Pad = 16; g.Title = 18; g.Size = 15; g.Small = 12; g.Radius = 24; head = HasNote ? 68 : 54;
-                float x = PageLayout ? (_ctx.CW - w) / 2 : _ctx.CW - w - 12;
-                g.Box = new SKRect(x, PageLayout ? _ctx.Style.VideoHeight + 8 : 12, x + w, 0); bottom = _ctx.CH - 12;
+                float height = Compact ? _ctx.CH : Tokens.H, top = Compact ? 12 : 48, edge = Compact ? _ctx.CW - 12 : Tokens.W - Hud;
+                var style = _ctx.Services.Settings.SubtitleStyle;
+                bottom = height - OverMargin - Math.Max(0, style.Position) * PositionStep * height - 2 * LineHeight * OverSize * style.Size / 100f - (Compact ? 8 : 16);
+                if (bottom - top - head - g.Pad < 6 * g.RowH && Compact) { g.Columns = 2; w = Math.Min(_ctx.CW - 24, 740); edge = (_ctx.CW + w) / 2; }
+                g.Box = new SKRect(edge - w, top, edge, 0);
             }
-            g.Fit = Math.Min(10, (int)Math.Floor((bottom - g.Box.Top - head - g.Pad) / g.RowH));
-            g.Box.Bottom = g.Box.Top + head + (rows > 0 ? rows : g.Fit) * g.RowH + g.Pad;                    // on a page, under the picture
+            int lines = Math.Max(PageLayout ? 1 : 3, (int)Math.Floor((bottom - g.Box.Top - head - g.Pad / 2) / g.RowH));
+            g.Fit = Math.Min(10, lines * g.Columns);
+            g.Box.Bottom = g.Box.Top + head + ((rows > 0 ? rows : g.Fit) + g.Columns - 1) / g.Columns * g.RowH + g.Pad / 2;
             if (rows > 0 && PageLayout) { var under = Cg(); g.Box.Bottom = Math.Min(bottom, Math.Max(g.Box.Bottom, Math.Max(under.ActCast.Bottom, under.ActFull.Bottom) + 8)); }       // it covers the buttons under it, not half of them
             g.RowsY = g.Box.Top + head;
-            float bw = g.RowH - 8, mx = g.Box.Right - g.Pad / 2 - bw;
-            g.Plus = new SKRect(mx, g.RowsY + 4, mx + bw, g.RowsY + 4 + bw);
-            float vw = Compact ? 84 : 130;
-            g.Minus = new SKRect(mx - vw - bw, g.Plus.Top, mx - vw, g.Plus.Bottom);
             return g;
         }
 
-        private static SKRect SubRowRect(SGeo g, int i) { return new SKRect(g.Box.Left + g.Pad / 2, g.RowsY + i * g.RowH + 2, g.Box.Right - g.Pad / 2, g.RowsY + (i + 1) * g.RowH - 2); }
+        private static SKRect SubRowRect(SGeo g, int i)
+        {
+            float gap = g.Pad, w = (g.Box.Width - g.Pad - (g.Columns - 1) * gap) / g.Columns, x = g.Box.Left + g.Pad / 2 + i % g.Columns * (w + gap), y = g.RowsY + i / g.Columns * g.RowH;
+            return new SKRect(x, y + 2, x + w, y + g.RowH - 2);
+        }
+
+        /// <summary>The two buttons of a row, at its end, with room for a value between them.</summary>
+        private void StepButtons(SGeo g, int row, float value, out SKRect less, out SKRect more)
+        {
+            var r = SubRowRect(g, row);
+            float side = g.RowH - 8, y = r.Top + 2;
+            value = Math.Min(value, r.Width - 2 * side - g.Size * 5.4f);
+            more = new SKRect(r.Right - side, y, r.Right, y + side);
+            less = new SKRect(more.Left - value - side, y, more.Left - value, y + side);
+        }
+
+        private float DelayWidth { get { return Compact ? 84 : 130; } }
+        private float StyleWidth { get { return Compact ? 128 : 250; } }
 
         private void CollectSubtitleTargets(List<TouchTarget> into)
         {
@@ -533,15 +629,22 @@ namespace PUi.Screens
             var g = SubGeom(Math.Max(1, rows.Count));
             into.Add(new TouchTarget { Id = "subs:close", Rect = Canvas, Press = false, Tap = CloseSubtitles });
             into.Add(new TouchTarget { Id = "subs:box", Rect = g.Box, Layer = 1, Press = false, Tap = () => { } });
-            if (HasSounds)
-                for (int i = 0; i < 2; i++) { bool sounds = i == 0; into.Add(new TouchTarget { Id = sounds ? "subs:sounds" : "subs:texts", Rect = TabRect(g, i), Radius = TabRect(g, i).Height / 2, Layer = 2, Tap = () => ShowTab(sounds) }); }
+            var tabs = Tabs;
+            for (int i = 0; i < tabs.Count; i++) { var tab = tabs[i]; var at = TabRect(g, i); into.Add(new TouchTarget { Id = "subs:" + tab.ToString().ToLowerInvariant(), Rect = at, Radius = at.Height / 2, Layer = 2, Tap = () => { if (tab == MenuTab.Style) CloseLook(); else ShowTab(tab); } }); }
             for (int i = 0; i < rows.Count; i++)
             {
                 var row = rows[i]; int idx = i;
                 if (row.Key == SubRow.Delay)
                 {
-                    into.Add(new TouchTarget { Id = "subs:minus", Rect = g.Minus, Radius = g.Minus.Height / 2, Layer = 2, Tap = () => MoveDelay(-1) });
-                    into.Add(new TouchTarget { Id = "subs:plus", Rect = g.Plus, Radius = g.Plus.Height / 2, Layer = 2, Tap = () => MoveDelay(1) });
+                    SKRect less, more; StepButtons(g, i, DelayWidth, out less, out more);
+                    into.Add(new TouchTarget { Id = "subs:minus", Rect = less, Radius = less.Height / 2, Layer = 2, Tap = () => MoveDelay(-1) });
+                    into.Add(new TouchTarget { Id = "subs:plus", Rect = more, Radius = more.Height / 2, Layer = 2, Tap = () => MoveDelay(1) });
+                }
+                else if (IsStyle(row.Key))
+                {
+                    SKRect less, more; StepButtons(g, i, StyleWidth, out less, out more);
+                    into.Add(new TouchTarget { Id = "subs:" + RowId(row) + ":minus", Rect = less, Radius = less.Height / 2, Layer = 2, Tap = () => { _subsFocus = idx; StepStyle(row.Key, -1); } });
+                    into.Add(new TouchTarget { Id = "subs:" + RowId(row) + ":plus", Rect = more, Radius = more.Height / 2, Layer = 2, Tap = () => { _subsFocus = idx; StepStyle(row.Key, 1); } });
                 }
                 else into.Add(new TouchTarget { Id = "subs:" + RowId(row), Rect = SubRowRect(g, i), Radius = 16, Layer = 2, Tap = () => { _subsFocus = idx; DoSubRow(row); } });
             }
@@ -580,17 +683,24 @@ namespace PUi.Screens
             gx.FillRR(c, g.Box, g.Radius, Tokens.C(12, 13, 24, PageLayout ? 1f : 0.94f));
             gx.StrokeRR(c, g.Box, g.Radius, 1, Tokens.White(0.14f));
             float th = g.Title * 1.4f, ty = g.Box.Top + g.Pad * 0.8f, nh = g.Small * 1.5f;
-            if (!HasSounds) gx.DrawText(c, "Subtítulos", x, gx.Baseline(ty, th, g.Title, 800), g.Title, 800, Tokens.Text);
-            else
-                for (int i = 0; i < 2; i++)
+            var tabs = Tabs;
+            if (tabs.Count == 0) gx.DrawText(c, "Subtítulos", x, gx.Baseline(ty, th, g.Title, 800), g.Title, 800, Tokens.Text);
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                var t = TabRect(g, i); bool on = _tab == tabs[i];
+                if (InLook)
                 {
-                    var t = TabRect(g, i); bool on = _menuSounds == (i == 0);
-                    if (on) gx.FillRR(c, t, t.Height / 2, Tokens.White(0.14f));
-                    if (on && !_quiet && _subsFocus < 0) _ctx.Fx.FluidRing(c, t, t.Height / 2, 1, now);
-                    gx.DrawTextAligned(c, i == 0 ? "Audio" : "Subtítulos", (t.Left + t.Right) / 2, gx.Baseline(t.Top, t.Height, g.Size, 800), g.Size, 800, on ? Tokens.Text : Tokens.TextA(0.6f), 0.5f);
+                    if (!_quiet && _subsFocus < 0) { gx.FillRR(c, t, t.Height / 2, Tokens.White(0.14f)); _ctx.Fx.FluidRing(c, t, t.Height / 2, 1, now); }
+                    gx.DrawIcon(c, Icons.Back, t.Left + g.Title * 0.6f, t.MidY, g.Title * 1.1f, Tokens.Text, 2.4f);
+                    gx.DrawText(c, "Aspecto", t.Left + g.Title * 1.3f, gx.Baseline(t.Top, t.Height, g.Title, 800), g.Title, 800, Tokens.Text);
+                    break;
                 }
+                if (on) gx.FillRR(c, t, t.Height / 2, Tokens.White(0.14f));
+                if (on && !_quiet && _subsFocus < 0) _ctx.Fx.FluidRing(c, t, t.Height / 2, 1, now);
+                gx.DrawTextAligned(c, TabName(tabs[i]), (t.Left + t.Right) / 2, gx.Baseline(t.Top, t.Height, g.Size, 800), g.Size, 800, on ? Tokens.Text : Tokens.TextA(0.6f), 0.5f);
+            }
             if (HasNote) gx.DrawText(c, gx.Ellipsize(_subsNote, g.Small, 600, right - x), x, gx.Baseline(ty + th, nh, g.Small, 600), g.Small, 600, Tokens.TextA(0.62f));
-            if (_subsBusy && !_menuSounds) _ctx.Fx.Spinner(c, right - g.Title / 2, ty + th / 2, g.Title * 0.8f, now, Tokens.Accent2);
+            if (_subsBusy && _tab == MenuTab.Texts) _ctx.Fx.Spinner(c, right - g.Title / 2, ty + th / 2, g.Title * 0.8f, now, Tokens.Accent2);
             for (int i = 0; i < rows.Count; i++)
             {
                 var r = SubRowRect(g, i);
@@ -601,10 +711,17 @@ namespace PUi.Screens
                 switch (row.Key)
                 {
                     case SubRow.Delay:
+                        SKRect less, more; StepButtons(g, i, DelayWidth, out less, out more);
                         gx.DrawText(c, "Retraso", tx, gx.Baseline(r.Top, r.Height, g.Size, 700), g.Size, 700, Tokens.Text);
-                        DrawDelayButton(c, g.Minus, "−", g.Size); DrawDelayButton(c, g.Plus, "+", g.Size);
-                        gx.DrawTextAligned(c, FormatDelay(film.SubtitleDelayMs), (g.Minus.Right + g.Plus.Left) / 2, gx.Baseline(r.Top, r.Height, g.Size, 700), g.Size, 700, Tokens.Text, 0.5f);
+                        DrawDelayButton(c, less, "−", g.Size); DrawDelayButton(c, more, "+", g.Size);
+                        gx.DrawTextAligned(c, FormatDelay(film.SubtitleDelayMs), (less.Right + more.Left) / 2, gx.Baseline(r.Top, r.Height, g.Size, 700), g.Size, 700, Tokens.Text, 0.5f);
                         break;
+                    case SubRow.Color: case SubRow.Back: case SubRow.Size: case SubRow.Position: DrawStyleRow(c, g, r, tx, row.Key, i); break;
+                    case SubRow.Look:
+                        gx.DrawText(c, "Aspecto", tx, gx.Baseline(r.Top, r.Height, g.Size, 700), g.Size, 700, Tokens.Text);
+                        gx.DrawIcon(c, Icons.Chevron, r.Right - (g.RowH - 8) / 2, r.MidY, g.Size * 1.1f, Tokens.TextA(0.7f), 2.4f);
+                        break;
+                    case SubRow.Usual: gx.DrawText(c, "Por defecto", tx, gx.Baseline(r.Top, r.Height, g.Size, 700), g.Size, 700, _ctx.Services.Settings.SubtitleStyle.IsUsual ? Tokens.TextA(0.45f) : Tokens.Text); break;
                     case SubRow.Voices: gx.DrawText(c, "Sincronizar", tx, gx.Baseline(r.Top, r.Height, g.Size, 700), g.Size, 700, _listening ? Tokens.TextA(0.45f) : Tokens.Text); break;
                     case SubRow.Languages: gx.DrawText(c, "Otros idiomas (" + row.Value.ToString(CultureInfo.InvariantCulture) + ")", tx, gx.Baseline(r.Top, r.Height, g.Size, 700), g.Size, 700, Tokens.Accent2); break;
                     case SubRow.Sound: DrawTrack(c, g, r, tx, Tracks == null ? null : Tracks.Sounds.FirstOrDefault(t => t.Index == row.Value), Tracks != null && Tracks.Sound == row.Value, false); break;
@@ -617,12 +734,50 @@ namespace PUi.Screens
             }
         }
 
-        /// <summary>Audio and Subtítulos, side by side where the title goes.</summary>
+        private static string TabName(MenuTab t) { return t == MenuTab.Sounds ? "Audio" : "Subtítulos"; }
+
+        /// <summary>The tabs, side by side where the title goes; or the title itself, that goes back.</summary>
         private SKRect TabRect(SGeo g, int i)
         {
-            float h = g.Title * 1.5f, y = g.Box.Top + g.Pad * 0.7f, pad = g.Size * 0.9f, x = g.Box.Left + g.Pad - (i == 0 ? pad * 0.4f : pad * 0.4f);
-            float first = _ctx.Gx.MeasureText("Audio", g.Size, 800) + 2 * pad, second = _ctx.Gx.MeasureText("Subtítulos", g.Size, 800) + 2 * pad;
-            return i == 0 ? new SKRect(x, y, x + first, y + h) : new SKRect(x + first + 6, y, x + first + 6 + second, y + h);
+            float h = g.Title * 1.5f, y = g.Box.Top + g.Pad * 0.7f, pad = g.Size * 0.9f, x = g.Box.Left + g.Pad - pad * 0.4f;
+            var tabs = Tabs;
+            if (InLook) return new SKRect(x, y, x + g.Title * 1.3f + _ctx.Gx.MeasureText("Aspecto", g.Title, 800) + pad, y + h);
+            Func<int, float> width = n => _ctx.Gx.MeasureText(TabName(tabs[n]), g.Size, 800) + 2 * pad;
+            for (int n = 0; n < i; n++) x += width(n) + 6;
+            return new SKRect(x, y, x + width(i), y + h);
+        }
+
+        /// <summary>What it is, and between its two buttons how it is now.</summary>
+        private void DrawStyleRow(SKCanvas c, SGeo g, SKRect r, float x, SubRow row, int i)
+        {
+            var gx = _ctx.Gx;
+            var s = _ctx.Services.Settings.SubtitleStyle;
+            SKRect less, more; StepButtons(g, i, StyleWidth, out less, out more);
+            string name = row == SubRow.Color ? "Color" : row == SubRow.Back ? "Fondo" : row == SubRow.Size ? "Tamaño" : "Posición";
+            string value = row == SubRow.Color ? SubtitleLook.Name(s.Color) : row == SubRow.Back ? SubtitleLook.Name(s.Back) : row == SubRow.Size ? SubtitleLook.SizeName(s.Size) : SubtitleLook.PositionName(s.Position);
+            gx.DrawText(c, name, x, gx.Baseline(r.Top, r.Height, g.Size, 700), g.Size, 700, Tokens.Text);
+            if (row == SubRow.Size) { DrawDelayButton(c, less, "−", g.Size); DrawDelayButton(c, more, "+", g.Size); }
+            else { DrawArrowButton(c, less, row == SubRow.Position ? 90 : 180, g.Size); DrawArrowButton(c, more, row == SubRow.Position ? -90 : 0, g.Size); }
+            float mid = (less.Right + more.Left) / 2, midY = (r.Top + r.Bottom) / 2, dot = g.Size * 0.42f, gap = g.Size * 0.5f, w = gx.MeasureText(value, g.Size, 700);
+            if (row == SubRow.Color || row == SubRow.Back)
+            {
+                float dx = mid - (2 * dot + gap + w) / 2 + dot;
+                if (row == SubRow.Color) gx.FillCircle(c, dx, midY, dot, SubtitleLook.Text(s.Color));
+                else if (s.Back != SubtitleBack.None) gx.FillCircle(c, dx, midY, dot, SubtitleLook.Back(s.Back));
+                gx.StrokeCircle(c, dx, midY, dot, 1.4f, Tokens.White(0.55f));                       // black, and no background, are seen by their edge
+                mid = dx + dot + gap + w / 2;
+            }
+            gx.DrawTextAligned(c, value, mid, gx.Baseline(r.Top, r.Height, g.Size, 700), g.Size, 700, Tokens.Text, 0.5f);
+        }
+
+        /// <param name="turn">0 = to the right; clockwise.</param>
+        private void DrawArrowButton(SKCanvas c, SKRect r, float turn, float size)
+        {
+            _ctx.Gx.FillRR(c, r, r.Height / 2, Tokens.White(0.10f));
+            c.Save();
+            c.RotateDegrees(turn, r.MidX, r.MidY);
+            _ctx.Gx.DrawIcon(c, Icons.Chevron, r.MidX, r.MidY, size * 1.1f, Tokens.Text, 2.4f);
+            c.Restore();
         }
 
         /// <summary>A sound or a subtitle of the file: its language, and below what whoever made it says of it.</summary>

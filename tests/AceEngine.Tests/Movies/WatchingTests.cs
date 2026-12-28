@@ -115,6 +115,50 @@ namespace AceEngine.Tests.Movies
         }
 
         [Fact]
+        public void TheLastTextBeforeAMoment()
+        {
+            var track = new SubtitleTrack(new[] { new SubtitleCue { StartMs = 1000, EndMs = 2000, Text = "a" }, new SubtitleCue { StartMs = 5000, EndMs = 6000, Text = "b" } });
+            Assert.Equal("a", track.LastAt(0)); Assert.Equal("a", track.LastAt(1500)); Assert.Equal("a", track.LastAt(4999)); Assert.Equal("b", track.LastAt(5000)); Assert.Equal("b", track.LastAt(90000));
+            Assert.Null(new SubtitleTrack(new SubtitleCue[0]).LastAt(5));
+        }
+
+        [Fact]
+        public void TheLookOfTheSubtitlesIsKept()
+        {
+            var store = UserSettingsStore.InDirectory(_dir); var s = store.Load();
+            Assert.True(s.SubtitleStyle.IsUsual);
+            s.SubtitleStyle.StepColor(1); s.SubtitleStyle.StepBack(-1); s.SubtitleStyle.StepSize(1); s.SubtitleStyle.StepPosition(3);
+            store.Save(s);
+            var look = UserSettingsStore.InDirectory(_dir).Load().SubtitleStyle;
+            Assert.Equal(SubtitleColor.Yellow, look.Color); Assert.Equal(SubtitleBack.Blue, look.Back); Assert.Equal(130, look.Size); Assert.Equal(3, look.Position);
+            look.Reset(); Assert.True(look.IsUsual);
+        }
+
+        [Fact]
+        public void TheColorsGoAroundAndTheSizeAndThePlaceEnd()
+        {
+            var s = new SubtitleStyle();
+            for (int i = 0; i < 5; i++) s.StepColor(-1);
+            for (int i = 0; i < 7; i++) s.StepBack(1);
+            Assert.True(s.IsUsual);
+            for (int i = 0; i < 30; i++) { s.StepSize(1); s.StepPosition(1); }
+            Assert.Equal(160, s.Size); Assert.Equal(SubtitleStyle.HighestPosition, s.Position);
+            for (int i = 0; i < 30; i++) { s.StepSize(-1); s.StepPosition(-1); }
+            Assert.Equal(75, s.Size); Assert.Equal(SubtitleStyle.LowestPosition, s.Position);
+        }
+
+        [Theory]
+        [InlineData("{\"subtitleStyle\": {\"color\": \"mauve\", \"back\": 3, \"size\": \"x\", \"position\": null}}", SubtitleColor.White, SubtitleBack.None, 100, 0)]
+        [InlineData("{\"subtitleStyle\": {\"color\": \"99\", \"back\": \"black\", \"size\": 1e300, \"position\": -1e300}}", SubtitleColor.White, SubtitleBack.Black, 160, -1)]
+        [InlineData("{\"subtitleStyle\": {\"color\": \"RED\", \"back\": \"Red,Blue\", \"size\": 118, \"position\": 500}}", SubtitleColor.Red, SubtitleBack.None, 130, 8)]
+        [InlineData("{\"subtitleStyle\": 7}", SubtitleColor.White, SubtitleBack.None, 100, 0)]
+        public void ALookThatIsNotUnderstoodDoesNoHarm(string json, SubtitleColor color, SubtitleBack back, int size, int position)
+        {
+            var s = UserSettingsStore.Parse(json).SubtitleStyle;
+            Assert.Equal(color, s.Color); Assert.Equal(back, s.Back); Assert.Equal(size, s.Size); Assert.Equal(position, s.Position);
+        }
+
+        [Fact]
         public void WhatIsNotALanguageIsNotTaken()
         {
             string path = Directory.GetFiles(_dir).FirstOrDefault();
