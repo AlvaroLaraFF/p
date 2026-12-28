@@ -105,7 +105,7 @@ namespace PAndroid
         {
             if (_callback != null) return;
             _callback = new FrameCallback(this);
-            Choreographer.Instance.PostFrameCallback(_callback);
+            if (_active) Choreographer.Instance.PostFrameCallback(_callback);
         }
 
         public void Stop()
@@ -114,11 +114,14 @@ namespace PAndroid
             if (cb != null) { try { Choreographer.Instance.RemoveFrameCallback(cb); } catch (Exception) { } }
         }
 
-        /// <summary>The activity is visible (true) or stopped (false). Nothing is drawn while it is stopped.</summary>
+        /// <summary>The activity is visible (true) or stopped (false). Nothing is drawn while it is stopped, and the screen does not wake it up 60 times a second to ask. Main thread.</summary>
         public void SetActive(bool active)
         {
-            _active = active;
             if (active) _redraw = true;
+            if (_active == active) return;
+            _active = active;
+            if (_callback == null) return;
+            if (active) Choreographer.Instance.PostFrameCallback(_callback); else Choreographer.Instance.RemoveFrameCallback(_callback);
         }
 
         /// <summary>Opaque (all screens but the player: cheaper, covers the video) or transparent (the video shows through). Main thread.</summary>
@@ -128,8 +131,13 @@ namespace PAndroid
             _redraw = true;
         }
 
-        /// <summary>Asks to drop the GPU memory Skia keeps for reuse, on the next frame (onTrimMemory).</summary>
-        public void RequestPurge() { _purgeRequested = true; _redraw = true; }
+        /// <summary>Drops the GPU memory Skia keeps for reuse: now if there is a surface, and otherwise on the next frame. Main thread, and not from inside a draw.</summary>
+        public void Purge()
+        {
+            _redraw = true;
+            if (_gr == null || !_hasSurface || !EnsureReady()) { _purgeRequested = true; return; }
+            try { _gr.PurgeResources(); _gr.Flush(); } catch (Exception ex) { LogRateLimited("PurgeResources", ex); }
+        }
 
         private sealed class FrameCallback : Java.Lang.Object, Choreographer.IFrameCallback
         {

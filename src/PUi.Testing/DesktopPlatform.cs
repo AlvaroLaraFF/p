@@ -113,7 +113,17 @@ namespace PUi.Testing
         // IUiThread
         public readonly Queue<Action> Posted = new Queue<Action>();
         public bool ImmediatePost = true;
-        public void Post(Action action) { if (ImmediatePost) action(); else Posted.Enqueue(action); }
+        public void Post(Action action) { if (ImmediatePost) action(); else lock (Posted) Posted.Enqueue(action); }
+        /// <summary>Runs what the tasks have posted, on the calling thread (with ImmediatePost = false).</summary>
+        public void RunPosted()
+        {
+            while (true)
+            {
+                Action a;
+                lock (Posted) { if (Posted.Count == 0) return; a = Posted.Dequeue(); }
+                a();
+            }
+        }
         /// <summary>The thread that created the platform (a test's own thread): IsUiThread is true only there.</summary>
         public int UiThreadId = Environment.CurrentManagedThreadId;
         public bool IsUiThread { get { return Environment.CurrentManagedThreadId == UiThreadId; } }

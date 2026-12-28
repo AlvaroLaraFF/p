@@ -8,7 +8,8 @@ using SkiaSharp;
 
 namespace PUi.Core
 {
-    public enum Section { Tv = 0, Search = 1, Settings = 2 }
+    /// <summary>The sections, in the order of the menu.</summary>
+    public enum Section { Tv = 0, Movies = 1, Settings = 2 }
 
     /// <summary>What the screens can ask of the application.</summary>
     public interface INavigator
@@ -95,6 +96,10 @@ namespace PUi.Core
                 return _ambient;
             }
         }
+
+        private PosterCache _posters;
+        /// <summary>The pictures of the films (created the first time one is drawn).</summary>
+        public PosterCache Posters { get { return _posters ?? (_posters = new PosterCache(Services.Movies, a => Nav.Post(() => { a(); Nav.Invalidate(); }))); } }
 
         private ICastService _cast, _castWatched;
         /// <summary>"Enviar a la tele": the service if the platform (or the host) has one, otherwise one that is never available (no button is drawn). Settable by the host.
@@ -213,12 +218,14 @@ namespace PUi.Core
         {
             Sprites.Clear();
             Fx.TrimMemory();
+            if (_posters != null) _posters.Clear();
             if (_lava != null) _lava.TrimMemory();
         }
 
         public void Dispose()
         {
             if (_castUi != null) _castUi.Dispose();
+            if (_posters != null) _posters.Dispose();
             if (_logo != null) _logo.Dispose();
             if (_lava != null) _lava.Dispose();
             Ambient.Dispose(); Fx.Dispose(); Sprites.Dispose(); Gx.Dispose(); Fonts.Dispose();

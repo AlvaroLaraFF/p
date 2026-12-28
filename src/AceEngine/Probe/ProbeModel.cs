@@ -112,6 +112,8 @@ namespace AceEngine.Probe
         /// </summary>
         public int IdleRetryConcurrency = 1;
         public TimeSpan IdleRetryPause = TimeSpan.FromSeconds(10);
+        /// <summary>At rest for this long, nobody is in front: nothing else is checked, not even what expires, until somebody touches the remote.</summary>
+        public TimeSpan IdleStopAfter = TimeSpan.FromMinutes(20);
         /// <summary>
         /// Count first the peers announced on trackers/DHT (the old phase 2) and probe the live stream only if there are any. Disabled: the count decides nothing (the announced ones are almost never
         /// connectable) and takes up to 30 s; the probe already asks trackers and DHT for peers on its own.

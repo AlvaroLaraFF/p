@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using AceEngine.App;
 using AceEngine.App.Tv;
 using AceEngine.Sources;
@@ -167,7 +168,7 @@ namespace PUi.App
             _pausedAt = Clock();
             var s = Current;
             var player = s as PlayerScreen;
-            _resumeCtx = player != null && player.Context.Current != null ? new PlayContext(player.Context.List, player.Context.Index) : null;
+            _resumeCtx = player != null && player.Context.Current != null ? new PlayContext(player.Context.List, player.Context.Index) { Film = player.Context.Film } : null;
             if (s != null) s.Suspend();
             if (_ctx.Compact && _ctx.HasCastUi) _ctx.CastUi.Suspend();
             if (player != null) PopSilently();
@@ -256,11 +257,29 @@ namespace PUi.App
             Invalidate();
         }
 
+        /// <summary>From a page of the section to its home, which is as it was left.</summary>
+        private void PopToRoot(Section section)
+        {
+            IScreen top, root;
+            lock (_stack)
+            {
+                var home = _stack.Last() as SectionScreen;
+                if (_stack.Count < 2 || home == null || home.Section != section) return;
+                top = _stack.Pop();
+                while (_stack.Count > 1) _stack.Pop();                          // the ones in between were already left
+                root = _stack.Peek();
+            }
+            Log("home " + root.Name);
+            top.Leave();
+            root.Enter(_ctx);
+            Invalidate();
+        }
+
         public void GoSection(Section section)
         {
             var cur = Current as SectionScreen;
-            if (cur != null && cur.Section == section) return;
-            IScreen scr = section == Section.Tv ? (IScreen)new MainScreen() : section == Section.Search ? (IScreen)new SearchScreen() : new SettingsScreen();
+            if (cur != null && cur.Section == section) { if (!cur.IsRoot) PopToRoot(section); return; }
+            IScreen scr = section == Section.Tv ? (IScreen)new MainScreen() : section == Section.Movies ? (IScreen)new CatalogScreen() : new SettingsScreen();
             var old = new List<IScreen>();
             lock (_stack) { while (_stack.Count > 0) old.Add(_stack.Pop()); _stack.Push(scr); }
             if (old.Count > 0) old[0].Leave();

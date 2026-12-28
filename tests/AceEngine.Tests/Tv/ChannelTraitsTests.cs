@@ -252,7 +252,7 @@ namespace AceEngine.Tests.Tv
         public void TheLanguageFilterKeepsSpanishAndUnknownWithSpanishAndOnlyThatLanguageWithTheRest()
         {
             var snap = Real();
-            var s = new UserSettings();
+            var s = new UserSettings { Language = "" };
             var all = ChannelFilter.Apply(snap.Channels, s, true);
             Assert.Equal(snap.Channels.Count, all.Count);                // Todos
             s.Language = "es";
@@ -286,7 +286,7 @@ namespace AceEngine.Tests.Tv
         public void CategoriesLeftWithoutVisibleChannelsDisappear()
         {
             var snap = Real();
-            var s = new UserSettings();
+            var s = new UserSettings { Language = "" };
             Assert.Equal(snap.Categories.Count, ChannelFilter.VisibleCategories(snap.Categories, s).Count);
             s.Language = "ru";
             var ru = ChannelFilter.VisibleCategories(snap.Categories, s);
@@ -317,16 +317,19 @@ namespace AceEngine.Tests.Tv
                 Assert.True(store.Save(s));
                 var back = store.Load();
                 Assert.Equal(1080, back.MinResolution); Assert.Equal("pt", back.Language);
-                Assert.Equal(0, new UserSettings().MinResolution); Assert.Equal("", new UserSettings().Language);        // by default: Cualquiera and Todos
-                Assert.Equal(0, UserSettingsStore.Parse("{}").MinResolution); Assert.Equal("", UserSettingsStore.Parse("{}").Language);
+                Assert.Equal(0, new UserSettings().MinResolution); Assert.Equal("es", new UserSettings().Language);      // by default: Cualquiera and Español
+                Assert.Equal(0, UserSettingsStore.Parse("{}").MinResolution); Assert.Equal("es", UserSettingsStore.Parse("{}").Language);
+                Assert.Equal("es", UserSettingsStore.Parse("{\"version\": 2, \"language\": \"\"}").Language);         // the old default value, not a choice
+                Assert.Equal("pl", UserSettingsStore.Parse("{\"version\": 2, \"language\": \"pl\"}").Language);
+                s.Language = ""; Assert.Equal("", UserSettingsStore.Parse(UserSettingsStore.ToJson(s)).Language);       // Todos is kept
                 // odd values: they are corrected
                 Assert.Equal(720, UserSettingsStore.Parse("{\"minResolution\": 900}").MinResolution);
                 Assert.Equal(2160, UserSettingsStore.Parse("{\"minResolution\": 99999}").MinResolution);
                 Assert.Equal(0, UserSettingsStore.Parse("{\"minResolution\": -5}").MinResolution);
                 Assert.Equal(0, UserSettingsStore.Parse("{\"minResolution\": \"mucho\"}").MinResolution);
                 Assert.Equal("es", UserSettingsStore.Parse("{\"language\": \"Spanish\"}").Language);
-                Assert.Equal("", UserSettingsStore.Parse("{\"language\": 5}").Language);
-                Assert.Equal("", UserSettingsStore.Parse("{\"language\": \"klingon\"}").Language);
+                Assert.Equal("es", UserSettingsStore.Parse("{\"language\": 5}").Language);
+                Assert.Equal("es", UserSettingsStore.Parse("{\"language\": \"klingon\"}").Language);
                 // the saved JSON carries the two keys and the others continue
                 string json = UserSettingsStore.ToJson(s);
                 Assert.Contains("minResolution", json); Assert.Contains("language", json); Assert.Contains("onlyLive", json);

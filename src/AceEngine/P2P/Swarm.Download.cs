@@ -106,6 +106,7 @@ namespace AceEngine.P2P
             if (!_store.TryGetValue(idx, out data)) return 0;
             _store.Remove(idx);
             _storeBytes -= data.Length;
+            if (data.Length == _pieceLen && _pool.Count < (_pieceLen > 4 * 1024 * 1024 ? 1 : 3)) _pool.Push(data);          // nobody uses it any more: all the reads copy inside the lock
             _have.Set(idx, false);
             return data.Length;
         }
@@ -246,13 +247,16 @@ namespace AceEngine.P2P
             return null;
         }
 
+        /// <summary>Buffers of pieces that have gone, for the next ones: they are of megabytes, and making a new one for each makes the collector stop everything every few seconds.</summary>
+        private readonly Stack<byte[]> _pool = new Stack<byte[]>();
+
         private ActivePiece StartPieceLocked(int piece)
         {
             int len = _meta.GetPieceLength(piece);
             int blocks = (len + _opt.BlockSize - 1) / _opt.BlockSize;
             var ap = new ActivePiece
             {
-                Index = piece, Length = len, BlockCount = blocks, Data = new byte[len],
+                Index = piece, Length = len, BlockCount = blocks, Data = len == _pieceLen && _pool.Count > 0 ? _pool.Pop() : new byte[len],
                 State = new byte[blocks], ReqCount = new byte[blocks], ReqAtMs = new long[blocks], Source = new PeerConnection[blocks], Free = blocks
             };
             _active[piece] = ap;
@@ -417,6 +421,7 @@ namespace AceEngine.P2P
         {
             public long Pos;
             public long LastMs;
+            public bool Waiting;
         }
 
         private readonly Dictionary<object, ReaderInfo> _readers = new Dictionary<object, ReaderInfo>();
@@ -444,7 +449,8 @@ namespace AceEngine.P2P
         /// <summary>
         /// The reader has read (gotData) or is waiting. It only moves the window if it is the owner; a reader that reads
         /// while another is the owner (e.g. the player probes the end of the file over a second connection) only takes it over
-        /// if the owner has been inactive for more than 3 s. This way two connections do not fight over the window.
+        /// if the owner has been inactive for more than 3 s. This way two connections do not fight over the window. One that is waiting takes it too, but only from an owner that is not waiting
+        /// as well: a player that opens another connection to read somewhere else, and leaves the first one still, would wait for ever.
         /// </summary>
         public void ReaderMoved(object reader, long filePos, bool gotData)
         {
@@ -456,12 +462,15 @@ namespace AceEngine.P2P
                 if (!_readers.TryGetValue(reader, out ri)) return;
                 ri.Pos = filePos;
                 if (gotData) ri.LastMs = now;
+                ri.Waiting = !gotData;
+                ReaderInfo oi;
+                bool idle = _owner == null || now - _ownerMs > OwnerTakeoverMs && (gotData || !_readers.TryGetValue(_owner, out oi) || !oi.Waiting);
                 if (_owner == reader)
                 {
                     if (gotData) _ownerMs = now;
                     SetPlaybackLocked(filePos);
                 }
-                else if (gotData && (_owner == null || now - _ownerMs > OwnerTakeoverMs))
+                else if (idle)
                 {
                     AceLog.Debug(Tag, "reader at " + filePos + " takes the window (the owner had gone " + (now - _ownerMs) + " ms without reading)");
                     _owner = reader;

@@ -189,8 +189,8 @@ namespace AceEngine.Tests.Movies
             Assert.Contains("192.0.2.1", EngineOptionsFactory.Build(c, null).TrustedWebSeedHosts);
 
             var many = AppConfig.Parse("{\"movieServers\":[" + string.Join(",", Enumerable.Range(1, 25).Select(i => "\"192.0.2." + i + "\"")) + "]}");
-            Assert.Equal(20, many.MovieServers.Count);
-            Assert.Equal(21, MovieSearch.FromConfig(many).Sources.Count);
+            Assert.Equal(25, many.MovieServers.Count);
+            Assert.Equal(26, MovieSearch.FromConfig(many).Sources.Count);
         }
     }
 }

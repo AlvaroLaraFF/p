@@ -7,4 +7,8 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
+  <!-- The servers and channels the app comes with (BuiltInMaps) -->
+  <ItemGroup>
+    <EmbeddedResource Include="Maps\*.map" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

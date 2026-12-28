@@ -20,7 +20,9 @@ namespace AceEngine.App
         /// <summary>Retries after ErrorOccurred on a live stream (3, waiting 2 s between them).</summary>
         public int MaxLiveRetries = 3;
         /// <summary>On VOD: one retry from the last known position.</summary>
-        public int MaxVodRetries = 1;
+        public int MaxVodRetries = 3;
+        /// <summary>After playing for this long the retries start from zero again: a film lasts two hours, a channel is left on for a whole evening, and a few hiccups in them are not a broken link.</summary>
+        public TimeSpan HealthyTime = TimeSpan.FromSeconds(60);
         /// <summary>Retries of the link resolution (ResolveException) before giving up.</summary>
         public int MaxResolveRetries = 2;
         public TimeSpan RetryDelay = TimeSpan.FromSeconds(2);
@@ -42,6 +44,15 @@ namespace AceEngine.App
         public TimeSpan PrepareTimeout = TimeSpan.FromSeconds(15);
         /// <summary>If the position does not advance in this time (and the player is not loading) it is treated as a failure.</summary>
         public TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
+        /// <summary>
+        /// The same three for a film (LinkKind.Torrent): the metadata of a magnet comes from the peers, the player reads the beginning and the end of the file before the first frame, and after
+        /// a seek the pieces have to arrive. Besides, on VOD ReadyTimeout counts from the last data received: a slow film loads, one that gets nothing gives up.
+        /// </summary>
+        public TimeSpan VodOpenTimeout = TimeSpan.FromSeconds(120), VodReadyTimeout = TimeSpan.FromSeconds(90), VodPeersTimeout = TimeSpan.FromMinutes(5), VodPrepareTimeout = TimeSpan.FromSeconds(120), VodStallTimeout = TimeSpan.FromSeconds(180);
+        /// <summary>Several seeks in a row on VOD become one: the player moves when nobody has asked for another position in this time.</summary>
+        public TimeSpan VodSeekSettle = TimeSpan.FromMilliseconds(300);
+        /// <summary>How long the player is waited for when it is closed. One that does not come back must not keep the engine downloading.</summary>
+        public TimeSpan PlayerCloseTimeout = TimeSpan.FromSeconds(10);
         public TimeSpan StatusInterval = TimeSpan.FromMilliseconds(500);
         /// <summary>Warning if the most recent live piece does not advance in this time (the source has stopped: the player would repeat the same chunk).</summary>
         public TimeSpan StaleLiveTimeout = TimeSpan.FromSeconds(45);
@@ -60,6 +71,11 @@ namespace AceEngine.App
         /// <summary>When resuming from a pause it goes back to live if the cursor is within this of being evicted, or if the picture is further back than the window plus this tolerance.</summary>
         public TimeSpan TimeshiftResumeGuard = TimeSpan.FromSeconds(1.5);
         public TimeSpan TimeshiftResumeTolerance = TimeSpan.FromSeconds(2);
+        /// <summary>
+        /// A pause that has gone past the window by this much can only go on live: until then the channel keeps being downloaded for nothing (gigabytes an hour, if the TV is left paused), so it is
+        /// closed, and opened again on resume.
+        /// </summary>
+        public TimeSpan TimeshiftPauseLimit = TimeSpan.FromSeconds(60);
         /// <summary>Media seconds per real second: 1 in practice. Only the tests with the accelerated simulated sender change it.</summary>
         public double TimeshiftMediaRate = 1.0;
         public int? FileIndex;
@@ -80,8 +96,10 @@ namespace AceEngine.App
         Task RunAsync(LinkEntry entry, string name, CancellationToken ct);
         void Stop();
         void TogglePause();
-        /// <summary>Relative seek on VOD (does nothing on live: see SeekBehindLiveAsync).</summary>
+        /// <summary>Relative seek on VOD (does nothing on live: see SeekBehindLiveAsync). Several in a row add up.</summary>
         Task SeekRelativeAsync(long deltaMs);
+        /// <summary>Seek to a position on VOD. Status.PositionMs is the new one at once; the player gets there when the data arrives.</summary>
+        Task SeekToAsync(long positionMs);
 
         // ---------- Live with memory: pause, rewind, +/-10 s and LIVE, limited to what is in the buffer of what was already served ----------
         /// <summary>What is stored behind live (the "window"); zero if there is nothing or it is not a live stream.</summary>
@@ -98,14 +116,24 @@ namespace AceEngine.App
         long EngineLivePos { get; }
     }
 
+    /// <summary>Optional extension of IPlayback: what a film has besides the picture.</summary>
+    public interface IFilmPlayback
+    {
+        /// <summary>The sounds and the subtitles that come inside; null until it plays, and if the player cannot change them. Another one after each opening of the player.</summary>
+        IFilmTracks Tracks { get; }
+        bool CanListen { get; }
+        /// <summary>IFilmListener.ListenAsync of this film. It does not change what is downloaded: when it reaches what has not come yet, it waits.</summary>
+        Task ListenAsync(long fromMs, Func<long, short[], int, bool> heard, CancellationToken ct);
+    }
+
     /// <summary>
     /// A playback from start to finish: opens the link in the engine, waits for the prebuffer, opens the platform player
     /// on the local URL, watches the state and retries. It knows nothing about Tizen: the player comes in through IPlayerFactory.
     /// </summary>
-    public sealed class PlaybackSession : IPlayback
+    public sealed class PlaybackSession : IPlayback, IFilmPlayback
     {
         private const string Tag = "playback";
-        private readonly AceEngineHost _host;
+        private readonly Func<AceEngineHost> _host;
         private readonly IPlayerFactory _factory;
         private readonly PlaybackOptions _opt;
         private readonly IPlaybackReporter _reporter;
@@ -118,12 +146,16 @@ namespace AceEngine.App
         private volatile bool _disposed;
         private volatile bool _waiting;                          // no sources and retrying on its own: the phase stays in Error with the notice while this lasts
         private long _lastPositionMs;
+        private long _seekTarget = -1;                           // VOD: position asked for and not reached yet (-1 = none); under _gate
+        private Task _seekRun = Task.CompletedTask;
+        private CancellationTokenSource _seekCts;                // somebody is already taking the player to _seekTarget (cancelled when that player is closed); under _gate
 
         // ---- live with memory ----
         private readonly BehindLiveTracker _behind;
         private ReopenRequest _pendingReopen;                    // request to reopen the player (seek, LIVE, resume outside the window); under _gate
         private ReopenRequest _activeReopen;                     // the one being served (so that consecutive seeks accumulate); under _gate
         private TaskCompletionSource<bool> _wake;                // wakes the watch loop; under _gate
+        private volatile bool _asleep;                           // paused for so long that the engine session has been closed: on resume the channel is opened again
         private volatile bool _connectionLost;                   // the player lost the connection while paused: on resume it must be reopened
 
         /// <summary>Reopen the player on the same engine session: Back = how far behind the live point (null = live).</summary>
@@ -139,7 +171,10 @@ namespace AceEngine.App
         internal PlaybackOptions Options { get { return _opt; } }
 
         /// <param name="reporter">Whoever learns what the player sees of the channel (the channel checker): stream arrives, no sources, live stopped. Null = nobody.</param>
-        public PlaybackSession(AceEngineHost host, IPlayerFactory factory, PlaybackOptions options = null, IPlaybackReporter reporter = null)
+        public PlaybackSession(AceEngineHost host, IPlayerFactory factory, PlaybackOptions options = null, IPlaybackReporter reporter = null) : this(() => host, factory, options, reporter) { }
+
+        /// <param name="host">Asked for when it is going to be used, on the thread of RunAsync: starting the engine takes time, and who creates this is the interface.</param>
+        public PlaybackSession(Func<AceEngineHost> host, IPlayerFactory factory, PlaybackOptions options = null, IPlaybackReporter reporter = null)
         {
             _host = host; _factory = factory; _opt = options ?? new PlaybackOptions(); _reporter = reporter;
             _behind = new BehindLiveTracker(_opt.TimeshiftMediaRate);
@@ -147,6 +182,19 @@ namespace AceEngine.App
 
         public PlaybackStatus Status { get { lock (_gate) return _status.Clone(); } }
         public IStreamSession EngineSession { get { return _session; } }
+        /// <summary>Films: MovieHash of the file, worked out as its two ends arrive (null = not started, or a channel).</summary>
+        public Task<string> Fingerprint { get; private set; }
+
+        private volatile string _playing;                        // where the player reads the film from
+        public IFilmTracks Tracks { get { return Status.IsLive || Status.PositionMs <= 0 ? null : _player as IFilmTracks; } }
+        public bool CanListen { get { return _factory is IFilmListener && _playing != null && !Status.IsLive; } }
+        public Task ListenAsync(long fromMs, Func<long, short[], int, bool> heard, CancellationToken ct)
+        {
+            var url = _playing;
+            var ear = _factory as IFilmListener;
+            if (ear == null || url == null) throw new InvalidOperationException("no film to listen to");
+            return ear.ListenAsync(_session == null ? url : url + (url.IndexOf('?') >= 0 ? "&" : "?") + "quiet=1", fromMs, heard, ct);
+        }
 
         public long EngineLivePos { get { var ls = _session as LiveSession; return ls == null ? -1 : ls.LiveInfo.LivePos; } }
 
@@ -242,6 +290,12 @@ namespace AceEngine.App
         {
             var p = _player;
             if (p == null) return;
+            if (_asleep)
+            {
+                AceLog.Info(Tag, "resume: the channel was closed during the pause; opening it again");
+                lock (_gate) { if (_cts != null) RequestReopenLocked(null); }
+                return;
+            }
             var ts = TimeshiftSession;
             if (ts != null && Status.IsLive && Status.Phase == PlayPhase.Paused)
             {
@@ -266,6 +320,12 @@ namespace AceEngine.App
                 _behind.SetAdvancing(true, now);
                 SetHold(false);
             }
+            else if (_connectionLost && !Status.IsLive && Status.Phase == PlayPhase.Paused)
+            {
+                AceLog.Info(Tag, "resume: the player lost the connection during the pause; reopening where it was");
+                lock (_gate) { if (_cts != null) RequestReopenLocked(null); }
+                return;
+            }
             try { p.Resume(); Update(s => { if (s.Phase == PlayPhase.Paused) s.Phase = PlayPhase.Playing; }); } catch (Exception ex) { AceLog.Warn(Tag, "Resume: " + ex.Message); }
         }
 
@@ -274,16 +334,53 @@ namespace AceEngine.App
             if (Status.Phase == PlayPhase.Paused) Resume(); else Pause();
         }
 
-        /// <summary>Relative seek on VOD (left/right: +/-30 s).</summary>
-        public async Task SeekRelativeAsync(long deltaMs)
+        public Task SeekRelativeAsync(long deltaMs)
         {
-            var p = _player;
-            var st = Status;
-            if (p == null || st.IsLive || st.PositionMs < 0) return;
-            long target = Math.Max(0, st.PositionMs + deltaMs);
-            if (st.DurationMs > 0) target = Math.Min(target, Math.Max(0, st.DurationMs - 1000));
-            try { await p.SeekAsync(target, CancellationToken.None).ConfigureAwait(false); }
+            long from;
+            lock (_gate) from = _seekTarget >= 0 ? _seekTarget : Math.Max(0, _status.PositionMs);           // presses in a row add up to where the first ones are going, not to what is on screen
+            return SeekToAsync(Math.Max(0, from + deltaMs));
+        }
+
+        public Task SeekToAsync(long positionMs)
+        {
+            Task run;
+            lock (_gate)
+            {
+                if (_player == null || _status.IsLive || (_status.Phase != PlayPhase.Playing && _status.Phase != PlayPhase.Paused)) return Task.CompletedTask;
+                _seekTarget = Math.Max(0, positionMs);
+                if (_status.DurationMs > 0) _seekTarget = Math.Min(_seekTarget, Math.Max(0, _status.DurationMs - 1000));
+                _lastPositionMs = _seekTarget;                                                  // if the player has to be reopened, it is there
+                if (_seekCts == null)
+                {
+                    _seekCts = new CancellationTokenSource();
+                    var ct = _seekCts.Token;
+                    _seekRun = Task.Run(() => RunSeeksAsync(ct));
+                }
+                run = _seekRun;                                                                 // the one that is running takes the new target
+            }
+            Update(s => { if (_seekTarget >= 0) s.PositionMs = _seekTarget; });
+            return run;
+        }
+
+        /// <summary>Takes the player to _seekTarget until nobody moves it any more.</summary>
+        private async Task RunSeeksAsync(CancellationToken ct)
+        {
+            try
+            {
+                while (true)
+                {
+                    long target;
+                    IPlayerBackend p;
+                    lock (_gate) target = _seekTarget;
+                    await Task.Delay(_opt.VodSeekSettle, ct).ConfigureAwait(false);
+                    lock (_gate) { if (_seekTarget != target) continue; p = _player; }
+                    if (p != null) await p.SeekAsync(target, ct).ConfigureAwait(false);
+                    lock (_gate) { if (_seekTarget == target || p == null) { _seekTarget = -1; _seekCts = null; return; } }
+                }
+            }
+            catch (OperationCanceledException) { }
             catch (Exception ex) { AceLog.Warn(Tag, "Seek: " + ex.Message); }
+            lock (_gate) { _seekTarget = -1; _seekCts = null; }
         }
 
         // ---------- Live with memory ----------
@@ -318,6 +415,9 @@ namespace AceEngine.App
         {
             var ls = _session as LiveSession;
             if (ls != null) ls.HoldOpen = hold;
+            // a film is held from the beginning to the end: this playback disposes its session
+            var vs = _session as VodSession;
+            if (vs != null) vs.HoldOpen = true;
         }
 
         private static TimeSpan? BackFor(double ms)
@@ -354,7 +454,7 @@ namespace AceEngine.App
         /// <summary>Goes back to live (LIVE button). If already at live and playing it does nothing.</summary>
         public Task GoLiveAsync()
         {
-            if (TimeshiftSession == null) return Task.CompletedTask;
+            if (TimeshiftSession == null && !_asleep) return Task.CompletedTask;
             lock (_gate)
             {
                 if (_cts == null) return Task.CompletedTask;
@@ -405,6 +505,7 @@ namespace AceEngine.App
                 lock (_gate) _cts = cts;
                 var ct = cts.Token;
                 _entry = entry;
+                _lastPositionMs = 0;
                 Update(s => { s.Name = name ?? entry.Name ?? ""; s.Phase = PlayPhase.Resolving; s.Error = null; s.Retry = 0; s.ErrorIsFatal = false; s.TimeshiftWindowMs = 0; s.BehindLiveMs = 0; });
                 try
                 {
@@ -436,7 +537,7 @@ namespace AceEngine.App
                     lock (_gate) _cts = null;
                     CompleteReopens(false);
                     _behind.Reset();
-                    _connectionLost = false;
+                    _connectionLost = false; _asleep = false;
                 }
             }
         }
@@ -463,21 +564,27 @@ namespace AceEngine.App
             string url = null;
             bool isLive = false;
             bool direct = false;
+            bool film = entry.Kind == LinkKind.Torrent;
+            var openTimeout = film ? _opt.VodOpenTimeout : _opt.OpenTimeout;
             int failures = 0;
             int resolveFailures = 0;
             var openStart = DateTime.UtcNow;                         // the OpenTimeout deadline counts from when opening the channel is requested
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                if (url == null && failures > 0) openStart = DateTime.UtcNow;
+                bool fresh = url == null;                                // it has not loaded yet, whatever it is opened for
                 // ---- 1. open in the engine (or use the URL as is) ----
                 if (url == null)
                 {
                     SetPhase(PlayPhase.Resolving);
                     if (entry.Kind == LinkKind.HttpStream)
                     {
-                        url = entry.Url; direct = true; isLive = false;
-                        Update(s => s.IsLive = false);
+                        OpenedStream joined;
+                        try { joined = HlsSession.IsFile(entry.Url) ? null : await _host().OpenWebAsync(entry.Url, ct).ConfigureAwait(false); }
+                        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException || ex is System.IO.IOException) { throw new NoSourceException(ex.Message); }
+                        if (joined != null) { _session = joined.Session; url = joined.Url; direct = false; isLive = true; }
+                        else { url = entry.Url; direct = true; isLive = false; }
+                        Update(s => s.IsLive = isLive);
                     }
                     else
                     {
@@ -485,13 +592,13 @@ namespace AceEngine.App
                         OpenedStream opened;
                         using (var octs = CancellationTokenSource.CreateLinkedTokenSource(ct))
                         {
-                            if (_opt.OpenTimeout > TimeSpan.Zero) octs.CancelAfter(RemainingOpen(openStart));
-                            try { opened = await _host.OpenStreamAsync(entry.Link, new OpenOptions { FileIndex = _opt.FileIndex, QualityIndex = _opt.QualityIndex }, octs.Token).ConfigureAwait(false); }
+                            if (openTimeout > TimeSpan.Zero) octs.CancelAfter(RemainingOpen(openStart, openTimeout));
+                            try { opened = await _host().OpenStreamAsync(entry.Link, new OpenOptions { FileIndex = _opt.FileIndex, FilePath = entry.FilePath, Season = entry.Season, Episode = entry.Episode, QualityIndex = _opt.QualityIndex }, octs.Token).ConfigureAwait(false); }
                             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                             {
-                                throw new NoSourceException("the channel descriptor was not resolved within " + (int)_opt.OpenTimeout.TotalSeconds + " s");
+                                throw new NoSourceException("the channel descriptor was not resolved within " + (int)openTimeout.TotalSeconds + " s");
                             }
-                            catch (ResolveException rex) when (resolveFailures < _opt.MaxResolveRetries && (_opt.OpenTimeout <= TimeSpan.Zero || RemainingOpen(openStart) > _opt.RetryDelay + TimeSpan.FromSeconds(2)))
+                            catch (ResolveException rex) when (resolveFailures < _opt.MaxResolveRetries && (openTimeout <= TimeSpan.Zero || RemainingOpen(openStart, openTimeout) > _opt.RetryDelay + TimeSpan.FromSeconds(2)))
                             {
                                 // A cold DHT may take a while: the resolution is retried while there is OpenTimeout left.
                                 resolveFailures++;
@@ -504,12 +611,13 @@ namespace AceEngine.App
                         url = opened.Url;
                         direct = opened.IsDirect;
                         _session = opened.Session;
+                        if (film && _session != null && (Fingerprint == null || Fingerprint.Status != TaskStatus.RanToCompletion)) Fingerprint = Movies.MovieHash.ComputeAsync(_session, ct);
                         isLive = opened.Session != null && opened.Session.IsLive;
                         string sname = opened.Session is LiveSession ? ((LiveSession)opened.Session).Name : null;
                         string trustNote = opened.Trust == null ? null : opened.Trust.Note;
                         if (opened.Trust != null && opened.Trust.Level == TrustLevel.Unconfirmed) AceLog.Debug(Tag, "[trust] unconfirmed " + entry.Name + " (" + (trustNote ?? "single peer") + ")");     // debugging only: the UI does not show it
                         string tname = opened.Transport == null ? null : opened.Transport.Name;
-                        if (!string.IsNullOrEmpty(tname) && !string.IsNullOrEmpty(entry.Name) && !NameCheck.Plausible(entry.Name, tname))
+                        if (!film && !string.IsNullOrEmpty(tname) && !string.IsNullOrEmpty(entry.Name) && !NameCheck.Plausible(entry.Name, tname))
                         {
                             AceLog.Warn(Tag, "the channel name in its descriptor ('" + tname + "') does not look like the one in the list ('" + entry.Name + "')");
                             trustNote = (trustNote == null ? "" : trustNote + ". ") + "El nombre del canal (\"" + (tname.Length > 40 ? tname.Substring(0, 40) + "…" : tname) + "\") no coincide con el de la lista";
@@ -524,8 +632,8 @@ namespace AceEngine.App
                 ReopenRequest req;
                 lock (_gate) { req = _pendingReopen; _pendingReopen = null; _activeReopen = req; }
                 var tsLive = isLive ? TimeshiftSession : null;
-                if (req != null && tsLive == null) { CompleteReopens(false); req = null; }
-                if (_session != null && (req == null || _session.State == SessionState.Failed || _session.State == SessionState.Stopped)) await WaitReadyAsync(_session, openStart, ct).ConfigureAwait(false);
+                if (req != null && tsLive == null && isLive) { CompleteReopens(false); req = null; }
+                if (_session != null && (req == null || fresh || _session.State == SessionState.Failed || _session.State == SessionState.Stopped)) await WaitReadyAsync(_session, openStart, ct).ConfigureAwait(false);
 
                 // ---- 3. player ----
                 string failure = null;
@@ -536,7 +644,7 @@ namespace AceEngine.App
                 if (tsLive != null && back.HasValue)
                     playUrl = url + (url.IndexOf('?') >= 0 ? "&" : "?") + "back=" + ((long)back.Value.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
                 SetHold(false);
-                if (req != null) AceLog.Info(Tag, "reopening the player " + (back.HasValue ? (back.Value.TotalSeconds).ToString("0.0", CultureInfo.InvariantCulture) + " s behind live" : "at live"));
+                if (req != null) AceLog.Info(Tag, "reopening the player " + (!isLive ? "at " + PlaybackStatus.FormatTime(_lastPositionMs) : back.HasValue ? (back.Value.TotalSeconds).ToString("0.0", CultureInfo.InvariantCulture) + " s behind live" : "at live"));
                 try
                 {
                     SetPhase(PlayPhase.Preparing);
@@ -544,6 +652,7 @@ namespace AceEngine.App
                     var tcsEnd = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     var player = _factory.Create();
                     _player = player;
+                    _playing = playUrl;
                     long lastBufferTick = Environment.TickCount;
                     player.Failed += f => tcsFail.TrySetResult(f);
                     player.Completed += () => tcsEnd.TrySetResult(true);
@@ -552,13 +661,14 @@ namespace AceEngine.App
                         Interlocked.Exchange(ref lastBufferTick, Environment.TickCount);
                         Update(s => s.PlayerBufferPercent = pc);
                     };
+                    var prepareTimeout = film ? _opt.VodPrepareTimeout : _opt.PrepareTimeout;
                     using (var prepCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {
-                        prepCts.CancelAfter(_opt.PrepareTimeout);
+                        prepCts.CancelAfter(prepareTimeout);
                         try { await player.PrepareAndStartAsync(playUrl, isLive, prepCts.Token).ConfigureAwait(false); }
-                        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new PlayerFailure("el reproductor no ha terminado de preparar en " + (int)_opt.PrepareTimeout.TotalSeconds + " s"); }
+                        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new PlayerFailure("el reproductor no ha terminado de preparar en " + (int)prepareTimeout.TotalSeconds + " s"); }
                     }
-                    if (!isLive && _lastPositionMs > 5000 && failures > 0)
+                    if (!isLive && _lastPositionMs > 5000)                       // only after having played: a retry, or the reopening of a film whose connection was lost on pause
                     {
                         try { await player.SeekAsync(_lastPositionMs, ct).ConfigureAwait(false); } catch (Exception ex) when (!(ex is OperationCanceledException)) { AceLog.Warn(Tag, "seek to the last position: " + ex.Message); }
                     }
@@ -577,7 +687,8 @@ namespace AceEngine.App
 
                     // ---- 4. watch ----
                     long lastPos = -1;
-                    long lastAdvance = Environment.TickCount;
+                    long lastAdvance = Environment.TickCount, startedAt = lastAdvance;
+                    var stallTimeout = film ? _opt.VodStallTimeout : _opt.StallTimeout;
                     long lastLivePos = -1, lastLiveChange = Environment.TickCount;
                     long lastStreamReport = Environment.TickCount;
                     var wake = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -594,7 +705,7 @@ namespace AceEngine.App
                             if (done == tcsFail.Task)
                             {
                                 var f = tcsFail.Task.Result;
-                                if (tsLive != null && Status.Phase == PlayPhase.Paused)
+                                if ((tsLive != null || film && !f.Fatal) && Status.Phase == PlayPhase.Paused)
                                 {
                                     // while paused the player may lose the connection (the server cuts when the cursor is evicted): it is not a failure, it is reopened on resume
                                     AceLog.Info(Tag, "the player failed while paused (" + f.Message + "): it will be reopened on resume");
@@ -626,7 +737,7 @@ namespace AceEngine.App
                             bool paused = Status.Phase == PlayPhase.Paused;
                             bool buffering = Environment.TickCount - Interlocked.Read(ref lastBufferTick) < 5000 && Status.PlayerBufferPercent >= 0 && Status.PlayerBufferPercent < 100;
                             long tsWindowMs = 0, behindMs = 0;
-                            if (tsLive != null)
+                            if (tsLive != null && !_asleep)
                             {
                                 var snap = tsLive.GetTimeshift();
                                 long now = NowMs();
@@ -636,14 +747,23 @@ namespace AceEngine.App
                                 double reported = _behind.Update(now, snap.LiveMs, snap.Window.TotalMilliseconds, snap.ReaderId, snap.ReaderCursorMs);
                                 tsWindowMs = (long)snap.Window.TotalMilliseconds;
                                 behindMs = (long)Math.Min(reported, snap.Window.TotalMilliseconds);
+                                if (paused && _behind.PeekRawMs(now, snap.LiveMs, snap.ReaderId, snap.ReaderCursorMs) > snap.Window.TotalMilliseconds + _opt.TimeshiftPauseLimit.TotalMilliseconds)
+                                {
+                                    AceLog.Info(Tag, "paused for longer than what is kept (" + (int)snap.Window.TotalSeconds + " s): the channel is closed until it is resumed");
+                                    _asleep = true; _session = null; url = null;
+                                    try { sess.Dispose(); } catch (Exception ex) { AceLog.Warn(Tag, "session Dispose: " + ex.Message); }
+                                    continue;
+                                }
                             }
                             Update(s =>
                             {
-                                s.PositionMs = pos;
+                                s.PositionMs = _seekTarget >= 0 ? _seekTarget : pos;                     // while a seek is on its way, where it goes
+                                if (s.DurationMs <= 0 && !isLive) s.DurationMs = player.DurationMs;     // some players only know it later
                                 if (stats != null) { s.Peers = stats.Peers; s.Seeds = stats.Seeds; s.DownBytesPerSec = stats.DownloadBytesPerSec; s.UpBytesPerSec = stats.UploadBytesPerSec; s.BufferPercent = stats.BufferPercent; }
-                                if (tsLive != null) { s.TimeshiftWindowMs = tsWindowMs; s.BehindLiveMs = behindMs; }
+                                if (tsLive != null && !_asleep) { s.TimeshiftWindowMs = tsWindowMs; s.BehindLiveMs = behindMs; }
                             });
-                            if (pos >= 0) _lastPositionMs = pos;
+                            if (pos >= 0) lock (_gate) _lastPositionMs = _seekTarget >= 0 ? _seekTarget : pos;
+                            if (failures > 0 && Environment.TickCount - startedAt > _opt.HealthyTime.TotalMilliseconds) failures = 0;
                             var liveSess = sess as LiveSession;
                             if (liveSess != null)
                             {
@@ -664,9 +784,9 @@ namespace AceEngine.App
                             }
                             // Stopped is not stalled: during a pause the position does not move and, on resume, the deadline starts from zero
                             if (pos != lastPos || paused) { lastPos = pos; lastAdvance = Environment.TickCount; }
-                            if (!paused && !buffering && Environment.TickCount - lastAdvance > _opt.StallTimeout.TotalMilliseconds)
+                            if (!paused && !buffering && Environment.TickCount - lastAdvance > stallTimeout.TotalMilliseconds)
                             {
-                                failure = "la reproduccion no avanza desde hace " + (int)_opt.StallTimeout.TotalSeconds + " s";
+                                failure = "la reproduccion no avanza desde hace " + (int)stallTimeout.TotalSeconds + " s";
                                 // if in addition the live stream receives no new pieces, it is the channel (not the player): the checker is notified
                                 if (liveSess != null && Environment.TickCount - lastLiveChange > _opt.StallTimeout.TotalMilliseconds) Report(PlaybackSignal.Stalled, "playback does not advance and no new pieces arrive");
                                 break;
@@ -690,6 +810,7 @@ namespace AceEngine.App
                 {
                     // Reopen requested: it is not a player failure nor does it spend retries; it goes back to step 3 on the same engine session
                     _behind.SetAdvancing(false, NowMs());
+                    if (_asleep) { _asleep = false; openStart = DateTime.UtcNow; }
                     continue;
                 }
                 if (req != null) { lock (_gate) { if (_activeReopen == req) _activeReopen = null; } req.Done.TrySetResult(false); }
@@ -702,6 +823,7 @@ namespace AceEngine.App
                 if (failures > max) { SetPhase(PlayPhase.Error, failure, false); return; }
                 Update(s => { s.Phase = PlayPhase.Retrying; s.Retry = failures; s.Error = failure; });
                 await Task.Delay(_opt.RetryDelay, ct).ConfigureAwait(false);
+                openStart = DateTime.UtcNow;                         // with the one of when it was opened, a channel that is loading again would seem to have had its time
                 var sess2 = _session;
                 if (sess2 != null && (sess2.State == SessionState.Failed || sess2.State == SessionState.Stopped))
                 {
@@ -712,19 +834,28 @@ namespace AceEngine.App
             }
         }
 
-        private TimeSpan RemainingOpen(DateTime openStart)
+        private static TimeSpan RemainingOpen(DateTime openStart, TimeSpan timeout)
         {
-            var left = _opt.OpenTimeout - (DateTime.UtcNow - openStart);
+            var left = timeout - (DateTime.UtcNow - openStart);
             return left < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : left;
         }
 
         private async Task WaitReadyAsync(IStreamSession session, DateTime start, CancellationToken ct)
         {
+            long received = 0;
+            var vod = session as VodSession;
+            long told = Environment.TickCount;
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
                 var st = session.State;
                 var stats = session.Stats;
+                if (vod != null && unchecked(Environment.TickCount - told) >= 5000)
+                {
+                    told = Environment.TickCount;
+                    AceLog.Info(Tag, "loading: " + stats.BufferPercent + " %, " + (stats.DownloadedBytes >> 10) + " KB, " + ((long)stats.DownloadBytesPerSec >> 10) + " KB/s, " + vod.DebugInfo);
+                }
+                if (!session.IsLive && stats.DownloadedBytes > received) { received = stats.DownloadedBytes; start = DateTime.UtcNow; }      // a film: the deadline counts from the last data
                 if (st == SessionState.Playing)
                 {
                     if (session.IsLive) Report(PlaybackSignal.Streaming, "prebuffer ready", stats.Peers);                // a stream really arrived: fresh verification of the channel
@@ -736,7 +867,9 @@ namespace AceEngine.App
                 // With no data at all (not even one prebuffer piece) after OpenTimeout: there are no sources right now. With data trickling in, wait until ReadyTimeout.
                 if (session.IsLive && _opt.OpenTimeout > TimeSpan.Zero && stats.BufferPercent <= 0 && DateTime.UtcNow - start > _opt.OpenTimeout)
                     throw new NoSourceException("the live stream has no sources: " + (int)_opt.OpenTimeout.TotalSeconds + " s without data (peers: " + stats.Peers + ")");
-                if (DateTime.UtcNow - start > _opt.ReadyTimeout) throw new NoSourceException("the channel did not load the buffer within " + (int)_opt.ReadyTimeout.TotalSeconds + " s (peers: " + stats.Peers + ")");
+                // closing the swarm of a film loses the peers that were found and whatever they were about to send: with somebody connected it is worth waiting
+                var ready = session.IsLive ? _opt.ReadyTimeout : stats.Peers > 0 ? _opt.VodPeersTimeout : _opt.VodReadyTimeout;
+                if (DateTime.UtcNow - start > ready) throw new NoSourceException("the buffer was not loaded within " + (int)ready.TotalSeconds + " s (peers: " + stats.Peers + ")");
                 await Task.Delay(250, ct).ConfigureAwait(false);
             }
         }
@@ -744,9 +877,17 @@ namespace AceEngine.App
         private async Task DisposePlayerAsync()
         {
             var p = _player;
-            _player = null;
+            CancellationTokenSource seek;
+            lock (_gate) { _player = null; seek = _seekCts; }
+            if (seek != null) seek.Cancel();
             if (p == null) return;
-            try { await Task.Run(() => p.Dispose()).ConfigureAwait(false); } catch (Exception ex) { AceLog.Warn(Tag, "player Dispose: " + ex.Message); }
+            var closing = Task.Run(() => { try { p.Dispose(); } catch (Exception ex) { AceLog.Warn(Tag, "player Dispose: " + ex.Message); } });
+            using (var late = new CancellationTokenSource())
+            {
+                if (await Task.WhenAny(closing, Task.Delay(_opt.PlayerCloseTimeout, late.Token)).ConfigureAwait(false) != closing)
+                    AceLog.Warn(Tag, "the player has not closed in " + (int)_opt.PlayerCloseTimeout.TotalSeconds + " s: going on without it");
+                late.Cancel();
+            }
         }
 
         private async Task CleanupAsync()

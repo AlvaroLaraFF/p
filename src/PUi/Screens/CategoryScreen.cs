@@ -26,6 +26,7 @@ namespace PUi.Screens
         private List<Channel> _channels;
         private readonly ChannelListModel _model = new ChannelListModel();
         private CancellationTokenSource _cts;
+        private bool _asked;                                     // _remote has already answered
         private readonly Anim _progress = new Anim(0, Bezier.Pop), _pill = new Anim(1, Bezier.Pop);
         private bool _pillHiding;
         private SortMode _sort = SortMode.Arrival;
@@ -57,7 +58,7 @@ namespace PUi.Screens
             if (first) _model.SetChannels(_channels);
             Ctx.Services.Checker.Check(_channels);
             Refresh(Ctx.Now, first);
-            if (first && _remote != null) StartRemote();
+            StartRemote();
         }
 
         public override void Leave()
@@ -68,24 +69,33 @@ namespace PUi.Screens
             Ctx.Services.Checker.Stop();
         }
 
-        public override void Resume() { Ctx.Services.Checker.Check(_channels); MarkDirty(); }
+        /// <summary>What was being searched for is left: when it arrived it would have its channels checked, with the app in the background.</summary>
+        public override void Suspend() { base.Suspend(); if (_cts != null) _cts.Cancel(); }
+        public override void Resume()
+        {
+            _cts = new CancellationTokenSource();
+            Ctx.Services.Checker.Check(_channels);
+            StartRemote();
+            MarkDirty();
+        }
 
         private void OnStatus(Channel c, ChannelStatus st) { MarkDirty(); }
 
         private void StartRemote()
         {
+            if (_remote == null || _asked) return;
             var ct = _cts.Token;
             Task.Run(async () =>
             {
                 try
                 {
                     var extra = await _remote(ct).ConfigureAwait(false);
-                    if (extra == null || extra.Count == 0 || ct.IsCancellationRequested) return;
-                    extra = ChannelFilter.Apply(extra, Ctx.Services.Settings, true);
-                    if (extra.Count == 0) return;
+                    if (ct.IsCancellationRequested) return;
+                    extra = extra == null ? new List<Channel>() : ChannelFilter.Apply(extra, Ctx.Services.Settings, true);
                     Ctx.Nav.Post(() =>
                     {
                         if (ct.IsCancellationRequested) return;
+                        _asked = true;
                         var ids = new HashSet<string>(_channels.Select(c => c.Id));
                         var add = extra.Where(c => ids.Add(c.Id)).ToList();
                         if (add.Count == 0) return;

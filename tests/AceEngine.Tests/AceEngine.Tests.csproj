@@ -17,6 +17,11 @@
     <ProjectReference Include="..\..\src\AceEngine.Sim\AceEngine.Sim.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- the player of the PC, where there is a GStreamer to run it -->
+    <Compile Include="..\..\src\PDesktop\GstPlayerBackend.cs" Link="App\GstPlayerBackend.cs" />
+    <Compile Remove="App\GstPlayerConformanceTests.cs" Condition="!Exists('/usr/bin/gst-launch-1.0')" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- at most 4 test classes at once: the engine tests simulate peers and live streams in real time, and with one per core they starve each other -->
     <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

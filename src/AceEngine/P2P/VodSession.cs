@@ -11,12 +11,13 @@ namespace AceEngine.P2P
     /// consumes it without knowing what is behind. Each HTTP connection gets its own reader; the last one that reads sets
     /// the playback position of the piece picker.
     /// </summary>
-    public sealed class VodSession : IStreamSession, ISessionReadiness
+    public sealed class VodSession : IStreamSession, ISessionReadiness, ISessionHold, IQuietReads
     {
         private readonly Swarm _swarm;
         private readonly Action<VodSession> _onDispose;
         private int _disposed;
         private SessionState _lastState = SessionState.Resolving;
+        private volatile bool _hold;
 
         internal VodSession(Swarm swarm, Action<VodSession> onDispose)
         {
@@ -28,6 +29,9 @@ namespace AceEngine.P2P
 
         public string Id { get; private set; }
         public bool IsLive { get { return false; } }
+
+        /// <summary>true = the local server does not stop it when it has no connections (a film paused for longer than the player keeps its connection). Whoever sets it disposes the session.</summary>
+        public bool HoldOpen { get { return _hold; } set { _hold = value; } }
 
         public long? Length { get { return _swarm.HasMetadata ? _swarm.FileLength : (long?)null; } }
 
@@ -115,6 +119,9 @@ namespace AceEngine.P2P
             return reader;
         }
 
+        /// <summary>Without registering it, the window does not know about it.</summary>
+        public IStreamReader OpenQuietReader(long offset) { return new VodReader(_swarm, offset, true); }
+
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
@@ -128,9 +135,10 @@ namespace AceEngine.P2P
         {
             private readonly Swarm _swarm;
             private long _pos;
+            private readonly bool _quiet;
             private volatile bool _disposed;
 
-            public VodReader(Swarm swarm, long pos) { _swarm = swarm; _pos = pos; }
+            public VodReader(Swarm swarm, long pos, bool quiet = false) { _swarm = swarm; _pos = pos; _quiet = quiet; }
 
             public long Position { get { return _pos; } }
 
@@ -150,13 +158,13 @@ namespace AceEngine.P2P
                         if (st == Swarm.ReadStatus.Data)
                         {
                             _pos += n;
-                            _swarm.ReaderMoved(this, _pos, true);
+                            if (!_quiet) _swarm.ReaderMoved(this, _pos, true);
                             return n;
                         }
                         if (st == Swarm.ReadStatus.Eof || st == Swarm.ReadStatus.Stopped) return 0;
-                        _swarm.ReaderMoved(this, _pos, false);
-                        if (!waiting) { waiting = true; _swarm.ReaderWaiting(true); _swarm.NotifyWaiting(); }
-                        await _swarm.Changed.WaitAsync(signal, ct).ConfigureAwait(false);
+                        if (!_quiet) _swarm.ReaderMoved(this, _pos, false);
+                        if (!waiting && !_quiet) { waiting = true; _swarm.ReaderWaiting(true); _swarm.NotifyWaiting(); }
+                        await Task.WhenAny(signal, Task.Delay(1000, ct)).ConfigureAwait(false);          // it may be the window that has to come here, and nobody tells
                     }
                 }
                 finally
@@ -169,7 +177,7 @@ namespace AceEngine.P2P
             {
                 if (_disposed) return;
                 _disposed = true;
-                _swarm.UnregisterReader(this);
+                if (!_quiet) _swarm.UnregisterReader(this);
             }
         }
     }

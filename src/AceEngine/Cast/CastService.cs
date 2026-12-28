@@ -157,6 +157,8 @@ namespace AceEngine.Cast
                 if (_disposed) throw new ObjectDisposedException("CastService");
             }
             StopInternal("replaced", false);
+            Task told; lock (_gate) told = _told;
+            await told.ConfigureAwait(false);                         // a stop that arrived late would stop the new one
             lock (_gate) { cts = _sendCts = CancellationTokenSource.CreateLinkedTokenSource(ct); _target = target; _variant = null; }
             try
             {
@@ -360,11 +362,9 @@ namespace AceEngine.Cast
             if (w != null && !fromWatch) w.Dispose();
             else if (w != null) { var ww = w; Task.Run(() => ww.Dispose()); }
             try { if (cts != null) cts.Cancel(); } catch (ObjectDisposedException) { }
-            // the TV is told to stop (it keeps the last frame otherwise), without waiting long
+            // the TV is told to stop (it keeps the last frame otherwise), without waiting for it here: whoever stops is the interface, and one that is switched off takes seconds not to answer
             if (t != null && t.Kind == CastTargetKind.Dlna && t.Renderer != null && State == CastState.Casting)
-            {
-                try { var st = _dlna.StopAsync(t.Renderer, CancellationToken.None); st.Wait(TimeSpan.FromSeconds(3)); } catch (Exception) { }
-            }
+                lock (_gate) _told = TellToStopAsync(t.Renderer);
             _source.StateChanged -= OnSourceState;
             try { _source.Stop(); } catch (Exception ex) { AceLog.Warn(Tag, "source stop: " + ex.Message); }
             if (live != null) { try { live.Dispose(); } catch (Exception ex) { AceLog.Warn(Tag, "session dispose: " + ex.Message); } }
@@ -373,10 +373,24 @@ namespace AceEngine.Cast
             if (cts != null) { try { cts.Dispose(); } catch { } }
         }
 
+        private Task _told = Task.CompletedTask;                      // under _gate: the last TV that was told to stop
+
+        private Task TellToStopAsync(DlnaRenderer r)
+        {
+            return Task.Run(async () =>
+            {
+                using (var late = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
+                    try { await _dlna.StopAsync(r, late.Token).ConfigureAwait(false); }
+                    catch (Exception ex) { AceLog.Info(Tag, "telling the TV to stop: " + ex.GetType().Name); }
+            });
+        }
+
         public void Dispose()
         {
             lock (_gate) { if (_disposed) return; _disposed = true; }
             StopInternal("disposed", false);
+            Task told; lock (_gate) told = _told;
+            told.Wait(TimeSpan.FromSeconds(3));
             _source.Dispose();
             _dlna.Dispose();
         }

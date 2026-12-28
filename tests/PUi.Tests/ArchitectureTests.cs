@@ -146,16 +146,17 @@ namespace PUi.Tests
         }
 
         [Fact]
-        public void TheOnlyShellFilesTheTestsLinkArePureTables()
+        public void TheOnlyShellFilesTheTestsLinkArePureTablesAndThePlayerOfThePc()
         {
-            // PTizen's key table and everything in PAndroid/Pure (code that uses no Android API, see the next test): the rest of a shell cannot run on the PC
+            // PTizen's key table and everything in PAndroid/Pure (code that uses no Android API, see the next test): the rest of a shell cannot run on the PC. The player of PDesktop can,
+            // and IPlayerBackend asks for every player that can to pass PlayerBackendConformanceTests
             foreach (var csproj in Projects().Where(p => p.Replace('\\', '/').Contains("/tests/")))
                 foreach (var c in Items(Load(csproj), "Compile"))
                 {
                     string inc = Attr(c, "Include").Replace('\\', '/');
                     foreach (var shell in Shells)
                         if (inc.Contains("/" + shell + "/"))
-                            Assert.True(inc.EndsWith("PTizen/Platform/TizenKeys.cs") || inc.Contains("/PAndroid/Pure/"), "a test project links " + inc);
+                            Assert.True(inc.EndsWith("PTizen/Platform/TizenKeys.cs") || inc.Contains("/PAndroid/Pure/") || inc.EndsWith("PDesktop/GstPlayerBackend.cs"), "a test project links " + inc);
                 }
         }
 

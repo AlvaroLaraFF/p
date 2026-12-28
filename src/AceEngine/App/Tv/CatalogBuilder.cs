@@ -111,7 +111,7 @@ namespace AceEngine.App.Tv
                     CategoryKey = s.CategoryKey,
                     CategoryName = s.CategoryName,
                     Entry = s.Best.Entry,
-                    Language = ChannelLanguages.Detect(s.Best.Name, s.Best.Source, s.RawGroup, null, null)
+                    Language = s.Best.Entry.Language.Length > 0 ? s.Best.Entry.Language : ChannelLanguages.Detect(s.Best.Name, s.Best.Source, s.RawGroup, null, null)
                 });
             }
             return FromChannels(channels);

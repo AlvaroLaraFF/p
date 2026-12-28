@@ -362,7 +362,7 @@ namespace AceEngine.P2P
         private async Task CheckWebSeedTargetAsync(Uri url)
         {
             if (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps) throw new IOException("scheme not allowed: " + url.Scheme);
-            if (_opt.TrustedWebSeedHosts.Contains(url.Host)) return;
+            if (_opt.TrustedWebSeedHosts.Contains(url.Host) || _opt.IsTrustedWebSeedHost != null && _opt.IsTrustedWebSeedHost(url.Host)) return;
             IPAddress ip;
             var ips = IPAddress.TryParse(url.Host.Trim('[', ']'), out ip) ? new[] { ip } : await Dns.GetHostAddressesAsync(url.Host).ConfigureAwait(false);
             foreach (var a in ips)

@@ -91,6 +91,8 @@ namespace PUi.Screens
             public SKRect Bar; public float BarCy, TrackH, KnobR, LabelTop;
             public SKRect Back10, Play, Fwd10, Live;
             public SKRect ActFull, ActCast; public bool HasCast, HasFull;
+            /// <summary>ActCast has a button: sending to the TV or, in a film, the subtitles.</summary>
+            public bool HasLeft;
             public SKRect[] More; public int[] MoreIndex;
         }
 
@@ -99,7 +101,7 @@ namespace PUi.Screens
             var st = _ctx.Style; var gx = _ctx.Gx;
             var g = new CGeo();
             float W = st.W, H = st.H;
-            g.HasCast = _ctx.Cast.IsAvailable;
+            g.HasCast = CastAvailable; g.HasLeft = g.HasCast || _ctl.Movie;
             g.HasFull = _ctx.OrientationControl != null;          // without a way to turn the screen the button would do nothing: it is not shown
             if (PageLayout)
             {
@@ -122,14 +124,14 @@ namespace PUi.Screens
                 float lw = gx.MeasureText("EN DIRECTO", 13, 800, 0.52f) + 18;
                 g.Live = new SKRect(g.X0, g.BadgeY, g.X0 + lw, g.BadgeY + 24);
                 float aTop = cy + 38 + 26;
-                bool anyAction = g.HasCast || g.HasFull;
-                if (g.HasCast && g.HasFull)
+                bool anyAction = g.HasLeft || g.HasFull;
+                if (g.HasLeft && g.HasFull)
                 {
                     float half = (cw - 10) / 2;
                     g.ActCast = new SKRect(g.X0, aTop, g.X0 + half, aTop + 52);
                     g.ActFull = new SKRect(g.X0 + half + 10, aTop, g.X1, aTop + 52);
                 }
-                else if (g.HasCast) g.ActCast = new SKRect(g.X0, aTop, g.X1, aTop + 52);
+                else if (g.HasLeft) g.ActCast = new SKRect(g.X0, aTop, g.X1, aTop + 52);
                 else if (g.HasFull) g.ActFull = new SKRect(g.X0, aTop, g.X1, aTop + 52);
                 float mTop = anyAction ? aTop + 52 + 26 : aTop;
                 int fit = (int)Math.Floor((H - mTop - 4) / 64f), avail = Math.Max(0, _pc.List.Count - 1);
@@ -152,7 +154,7 @@ namespace PUi.Screens
             g.X0 = 40; g.X1 = W - 40;
             float barBottom = H - 28 - 80 - 18;
             g.Bar = new SKRect(g.X0, barBottom - 28, g.X1, barBottom); g.BarCy = barBottom - 14; g.TrackH = 5; g.KnobR = 11;
-            float ccy = H - 28 - 40, chipW = gx.MeasureText("EN DIRECTO", 13, 800, 0.78f) + 24;
+            float ccy = H - 28 - 40, chipW = gx.MeasureText(_ctl.Movie ? LastButton : "EN DIRECTO", 13, 800, 0.78f) + 24;
             float tot = 60 + 28 + 80 + 28 + 60 + 28 + chipW, x = (W - tot) / 2;
             g.Back10 = new SKRect(x, ccy - 30, x + 60, ccy + 30); x += 88;
             g.Play = new SKRect(x, ccy - 40, x + 80, ccy + 40); x += 108;
@@ -190,7 +192,8 @@ namespace PUi.Screens
             into.Add(Button("forward10", g.Fwd10, g.Fwd10.Height / 2, PanelButton.Forward10));
             // the badge is drawn small (24 or 30 tall): its target is the 44 a finger needs
             float lcy = (g.Live.Top + g.Live.Bottom) / 2;
-            into.Add(Button("live", new SKRect(g.Live.Left, lcy - 22, g.Live.Right, lcy + 22), 22, PanelButton.Live));
+            if (!_ctl.Movie) into.Add(Button("live", new SKRect(g.Live.Left, lcy - 22, g.Live.Right, lcy + 22), 22, PanelButton.Live));
+            else into.Add(Button("subtitles", g.Page ? g.ActCast : new SKRect(g.Live.Left, lcy - 22, g.Live.Right, lcy + 22), g.Page ? 18 : 22, PanelButton.Live));
             if (g.Page)
             {
                 if (g.HasFull) into.Add(new TouchTarget { Id = "fullscreen", Rect = g.ActFull, Radius = 18, Layer = 1, Tap = () => EnterFullscreen() });
@@ -231,6 +234,7 @@ namespace PUi.Screens
                     DrawBufferRingIn(c, now, veil, g.Video, 36, 10, 15, 12);
                     c.Restore();
                 }
+                DrawSubtitle(c, (g.Video.Left + g.Video.Right) / 2, g.Video.Bottom - 8, _ctx.Style.Phone ? 16 : 22, g.Video.Width - 32);
                 if (p > 0.01f) DrawPageHud(c, g, now, p);
             }
             else
@@ -245,8 +249,10 @@ namespace PUi.Screens
                     gx.FillRR(c, sl, 0, Tokens.C(5, 6, 12, 0.10f * veil));
                     DrawBufferRingIn(c, now, veil, new SKRect(0, 0, _ctx.CW, _ctx.CH), 52, 14, 20, 14);
                 }
-                if (p > 0.01f) DrawOverlayHud(c, g, now, p);
+                DrawSubtitleOver(c, _ctx.CW, _ctx.CH - 24 - (_subsOpen ? 0 : p * (_ctx.CH - 24 - g.Bar.Top + 12)), 24, _ctx.CW * 0.8f, 16);
+                if (p > 0.01f && !_subsOpen) DrawOverlayHud(c, g, now, p);
             }
+            if (_subsOpen) DrawSubtitleMenu(c, now);
             DrawPress(c, now);
             if (mode == PlayerMode.Error) DrawErrorCard(c, now);
             _drewEmpty = g.Page ? false : p <= 0.01f;
@@ -272,7 +278,7 @@ namespace PUi.Screens
             gx.FillRR(c, v, 0, SKColors.Black);
             using (var sh = SKShader.CreateLinearGradient(new SKPoint(v.Left, v.Top), new SKPoint(v.Right, v.Bottom), new[] { SKColor.Parse("#1a2a3a"), SKColor.Parse("#0e1a24"), SKColor.Parse("#203b2c") }, new[] { 0f, 0.45f, 1f }, SKShaderTileMode.Clamp))
                 gx.FillRR(c, v, 0, sh);
-            string t = "VÍDEO EN DIRECTO";
+            string t = _ctl.Movie ? "PELÍCULA" : "VÍDEO EN DIRECTO";
             gx.DrawTextAligned(c, t, (v.Left + v.Right) / 2, gx.Baseline((v.Top + v.Bottom) / 2 - 12, 24, labelSize, 700), labelSize, 700, Tokens.TextA(0.35f), 0.5f, labelSize * 0.12f);
         }
 
@@ -288,20 +294,23 @@ namespace PUi.Screens
             // channel: title, then the live badge, peers and speed
             string title = _pc.Current != null ? _pc.Current.Name : st.Name;
             gx.DrawText(c, gx.Ellipsize(title ?? "", g.TitleSize, 800, g.X1 - g.X0), g.X0, gx.Baseline(g.TitleY, g.TitleSize * 1.35f, g.TitleSize, 800), g.TitleSize, 800, Tokens.WithAlpha(Tokens.Text, p), -g.TitleSize * 0.02f);
-            float x = DrawLiveBadge(c, g.Live, atLive, p, now);
-            x += 12;
+            float x = _ctl.Movie ? g.X0 : DrawLiveBadge(c, g.Live, atLive, p, now) + 12;
             float my = g.BadgeY + 12;
             string peers = st.Peers.ToString(CultureInfo.InvariantCulture), speed = PlaybackStatus.FormatSpeed(st.DownBytesPerSec);
-            _ctx.Fx.PulseDot(c, x + 3.5f, my, 3.5f, now, 7);
             float lh = gx.LineHeight(13, 600);
-            gx.DrawText(c, peers, x + 13, gx.Baseline(my - lh / 2, lh, 13, 600), 13, 600, Tokens.TextA(0.70f * p));
-            x += 13 + gx.MeasureText(peers, 13, 600) + 12;
+            if (_pc.Shared)
+            {
+                _ctx.Fx.PulseDot(c, x + 3.5f, my, 3.5f, now, 7);
+                gx.DrawText(c, peers, x + 13, gx.Baseline(my - lh / 2, lh, 13, 600), 13, 600, Tokens.TextA(0.70f * p));
+                x += 13 + gx.MeasureText(peers, 13, 600) + 12;
+            }
             gx.DrawText(c, speed, x, gx.Baseline(my - lh / 2, lh, 13, 600), 13, 600, Tokens.TextA(0.70f * p));
             // position
             DrawTimeline(c, g, now, p, atLive);
             float ly = g.LabelTop, ll = gx.LineHeight(12, 600);
-            if (_ctl.WindowMs >= PlayerController.MinWindowMs) gx.DrawText(c, FormatBehind(_ctl.WindowMs), g.X0, gx.Baseline(ly, ll, 12, 600), 12, 600, Tokens.TextA(0.55f * p));
-            gx.DrawTextAligned(c, atLive ? "en directo" : FormatBehind(_ctl.BehindMs(now)), g.X1, gx.Baseline(ly, ll, 12, 600), 12, 600, Tokens.TextA(0.55f * p), 1f);
+            if (_ctl.Movie) gx.DrawText(c, PlaybackStatus.FormatTime(_ctl.PositionMs), g.X0, gx.Baseline(ly, ll, 12, 600), 12, 600, Tokens.TextA(0.55f * p));
+            else if (_ctl.WindowMs >= PlayerController.MinWindowMs) gx.DrawText(c, FormatBehind(_ctl.WindowMs), g.X0, gx.Baseline(ly, ll, 12, 600), 12, 600, Tokens.TextA(0.55f * p));
+            gx.DrawTextAligned(c, _ctl.Movie ? PlaybackStatus.FormatTime(_ctl.DurationMs) : atLive ? "en directo" : FormatBehind(_ctl.BehindMs(now)), g.X1, gx.Baseline(ly, ll, 12, 600), 12, 600, Tokens.TextA(0.55f * p), 1f);
             // pause and +-10
             bool paused = _ctl.Mode == PlayerMode.Paused;
             DrawStep(c, g.Back10, "−10", 15, PanelButton.Back10, p, now, 0.06f, 0.12f);
@@ -309,6 +318,11 @@ namespace PUi.Screens
             DrawStep(c, g.Fwd10, "+10", 15, PanelButton.Forward10, p, now, 0.06f, 0.12f);
             // actions
             if (g.HasCast) DrawAction(c, g.ActCast, Icons.Cast, "Enviar a la tele", true, p);
+            else if (_ctl.Movie)
+            {
+                DrawAction(c, g.ActCast, Icons.Subtitles, HasSounds ? "Audio y subtítulos" : "Subtítulos", false, p);
+                if (!_quiet && _ctl.Focus == PanelButton.Live) _ctx.Fx.FluidRing(c, g.ActCast, 18, p, now);
+            }
             if (g.HasFull) DrawAction(c, g.ActFull, Icons.Expand, "Pantalla completa", false, p);
             // more channels of the list
             for (int i = 0; i < g.More.Length; i++) DrawMoreRow(c, g.More[i], _pc.List[g.MoreIndex[i]], p, now);
@@ -391,9 +405,11 @@ namespace PUi.Screens
             gx.FillRR(c, new SKRect(g.X0, cy - half, Math.Max(g.X0 + 1, kx), cy + half), half, Tokens.WithAlpha(Tokens.Accent2, (g.Page ? 0.55f : 0.65f) * p));
             gx.FillCircle(c, kx, cy + 1.5f, g.KnobR + 1, Tokens.C(0, 0, 0, 0.28f * p));
             gx.FillCircle(c, kx, cy, g.KnobR, Tokens.WithAlpha(Tokens.Text, p));
-            if (!atLive || _scrub)
+            if (_ctl.Movie && !g.Page && _ctl.DurationMs > 0)
+                gx.DrawTextAligned(c, PlaybackStatus.FormatTime(_ctl.DurationMs), g.X1, gx.Baseline(cy + g.KnobR + 2, gx.LineHeight(13, 600), 13, 600), 13, 600, Tokens.TextA(0.75f * p), 1f);
+            if (_scrub || (_ctl.Movie ? !g.Page : !atLive))
             {
-                string b = FormatBehind(_scrub ? (long)((1f - _scrubFrac) * _ctl.WindowMs) : _ctl.BehindMs(now));
+                string b = KnobText(now);
                 float bw = gx.MeasureText(b, 13, 700) + 18, bh = gx.LineHeight(13, 700) + 8;
                 var br = new SKRect(kx - bw / 2, cy - g.KnobR - 10 - bh, kx + bw / 2, cy - g.KnobR - 10);
                 if (br.Left < g.X0 - 10) br = new SKRect(g.X0 - 10, br.Top, g.X0 - 10 + bw, br.Bottom);
@@ -425,9 +441,12 @@ namespace PUi.Screens
             gx.DrawText(c, gx.Ellipsize(title ?? "", 24, 800, rightLimit - g.TitleX), g.TitleX, gx.Baseline(12, 32, 24, 800), 24, 800, Tokens.WithAlpha(Tokens.Text, p), -0.48f);
             string peers = st.Peers.ToString(CultureInfo.InvariantCulture), speed = PlaybackStatus.FormatSpeed(st.DownBytesPerSec);
             float sy = 12 + 32 + 4 + 9.5f, lh = gx.LineHeight(14, 600);
-            _ctx.Fx.PulseDot(c, g.TitleX + 3.5f, sy, 3.5f, now, 7);
-            gx.DrawText(c, peers, g.TitleX + 13, gx.Baseline(sy - lh / 2, lh, 14, 600), 14, 600, Tokens.TextA(0.75f * p));
-            gx.DrawText(c, speed, g.TitleX + 13 + gx.MeasureText(peers, 14, 600) + 12, gx.Baseline(sy - lh / 2, lh, 14, 600), 14, 600, Tokens.TextA(0.75f * p));
+            if (_pc.Shared)
+            {
+                _ctx.Fx.PulseDot(c, g.TitleX + 3.5f, sy, 3.5f, now, 7);
+                gx.DrawText(c, peers, g.TitleX + 13, gx.Baseline(sy - lh / 2, lh, 14, 600), 14, 600, Tokens.TextA(0.75f * p));
+            }
+            gx.DrawText(c, speed, _pc.Shared ? g.TitleX + 13 + gx.MeasureText(peers, 14, 600) + 12 : g.TitleX, gx.Baseline(sy - lh / 2, lh, 14, 600), 14, 600, Tokens.TextA(0.75f * p));
             if (g.HasCast)
             {
                 gx.FillRR(c, g.Cast, 24, Tokens.C(63, 232, 207, 0.12f * p));
@@ -449,9 +468,10 @@ namespace PUi.Screens
             DrawPlayButton(c, g.Play, paused, 30, p, now);
             DrawStep(c, g.Fwd10, "+10", 16, PanelButton.Forward10, p, now, 0.08f, 0.14f);
             var lr = g.Live;
-            if (atLive) gx.FillRR(c, lr, 10, Tokens.C(63, 232, 207, 0.18f * p));
+            if (_ctl.Movie) gx.FillRR(c, lr, 10, Tokens.White(0.10f * p));
+            else if (atLive) gx.FillRR(c, lr, 10, Tokens.C(63, 232, 207, 0.18f * p));
             else { gx.FillRR(c, lr, 10, Tokens.C(63, 232, 207, 0.06f * p)); gx.StrokeRR(c, lr, 10, 1.5f, Tokens.WithAlpha(Tokens.Accent, p)); }
-            gx.DrawTextAligned(c, atLive ? "EN DIRECTO" : "DIRECTO", (lr.Left + lr.Right) / 2, gx.Baseline(lr.Top, lr.Height, 13, 800), 13, 800, Tokens.WithAlpha(Tokens.Accent, p), 0.5f, 0.78f);
+            gx.DrawTextAligned(c, atLive ? "EN DIRECTO" : LastButton, (lr.Left + lr.Right) / 2, gx.Baseline(lr.Top, lr.Height, 13, 800), 13, 800, Tokens.WithAlpha(_ctl.Movie ? Tokens.Text : Tokens.Accent, p), 0.5f, 0.78f);
             if (!_quiet && _ctl.Focus == PanelButton.Live) _ctx.Fx.FluidRing(c, lr, 10, p, now);
             c.Restore();
         }
@@ -481,9 +501,7 @@ namespace PUi.Screens
         {
             var gx = _ctx.Gx;
             var st = _ctx.Style;
-            c.Clear(Tokens.BgPlayerLoading);
-            _ctx.Lava.Draw(c, _ctx.Gpu, now, _ctx.Surface.HasBars ? (SKRect?)_ctx.SurfaceLogical : null);
-            gx.FillRR(c, _ctx.SurfaceLogical, 0, Tokens.C(5, 5, 12, 0.18f));
+            DrawLoadingBack(c, now);
             var g = Cg();
             gx.DrawIcon(c, Icons.Back, (g.Back.Left + g.Back.Right) / 2, (g.Back.Top + g.Back.Bottom) / 2, 24, Tokens.Text, 2f);
             float W = st.W, H = st.H;
@@ -509,6 +527,7 @@ namespace PUi.Screens
                 if (shown > 0.06f) gx.FillRR(c, new SKRect(bx0, by, bx0 + barW * shown, by + 4), 2, Tokens.TextA(0.35f));
             }
             else gx.FillRR(c, new SKRect(bx0, by, bx0 + barW * Math.Max(0.03f, _loadBar.Value(now)), by + 4), 2, Tokens.TextA(0.95f));
+            if (!_pc.Shared) return;
             var ps = _ctl.Status;
             string peers = ps.Peers.ToString(CultureInfo.InvariantCulture), speed = PlaybackStatus.FormatSpeed(ps.DownBytesPerSec);
             float w1 = 7 + 6 + gx.MeasureText(peers, small, 600), w2 = gx.MeasureText(speed, small, 600);

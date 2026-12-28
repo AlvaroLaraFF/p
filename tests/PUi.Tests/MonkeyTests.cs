@@ -38,8 +38,9 @@ namespace PUi.Tests
                     r.Checker.Default = LinkState.Good;
                     var cast = new FakeCast(); cast.SetDevices(FakeCast.Chromecast("Salón"), FakeCast.Tv("Cocina")); cast.CheckResult = (d, c) => d.Kind == CastDeviceKind.Chromecast && c != null && c.Name.Length % 2 == 0 ? CastCheck.No("El Chromecast no reproduce el audio de este canal") : CastCheck.Ok(); r.App.Context.Cast = cast;
                     r.Platform.SimulateRotation = true;
+                    r.Platform.ImmediatePost = false;                                    // the films answer from other threads: as on a device, what they post runs on this one
                     r.App.Start(); r.Advance(0.5);
-                    int inPlayer = 0, inCategory = 0, inSearch = 0, inSettings = 0, fullscreen = 0;
+                    int inPlayer = 0, inCategory = 0, inSearch = 0, inSettings = 0, inFilms = 0, fullscreen = 0;
                     for (int step = 0; step < 450; step++)
                     {
                         var m = r.Platform.Screen;
@@ -65,7 +66,7 @@ namespace PUi.Tests
                             if (land) r.Platform.ChangeScreen(w, h, new ScreenInsets(0, 100, 0, 60)); else r.Platform.ChangeScreen(h, w, new ScreenInsets(120, 0, 0, 48));
                             r.Advance(r.Now + 0.4);
                         }
-                        else if (pick < 85) { r.App.GoSection((Section)rnd.Next(3)); r.Advance(r.Now + 0.3); }
+                        else if (pick < 85) { int to = rnd.Next(5); if (to == 3) r.App.Push(new SearchScreen()); else if (to == 4) r.App.Push(new MoviesScreen()); else r.App.GoSection((Section)to); r.Advance(r.Now + 0.3); }
                         else if (pick < 90)
                         {
                             // the cast service: appears and goes, the sheet opens, a device is picked, the sending ends by itself or is stopped
@@ -86,10 +87,10 @@ namespace PUi.Tests
                         else r.Advance(r.Now + rnd.NextDouble() * 1.5);
                         if (step % 9 == 0) using (var bmp = r.Render(r.Now + 0.05)) { }
                         var cur = r.App.Current;
-                        if (cur is PlayerScreen) { inPlayer++; if (((PlayerScreen)cur).IsFullscreen) fullscreen++; } else if (cur is CategoryScreen) inCategory++; else if (cur is SearchScreen) inSearch++; else if (cur is SettingsScreen) inSettings++;
+                        if (cur is PlayerScreen) { inPlayer++; if (((PlayerScreen)cur).IsFullscreen) fullscreen++; } else if (cur is CategoryScreen) inCategory++; else if (cur is SearchScreen) inSearch++; else if (cur is SettingsScreen) inSettings++; else if (cur is MovieScreen || cur is CatalogScreen) inFilms++;
                         if (r.Platform.Exited) { r.Platform.Exited = false; }
                     }
-                    Assert.True(inPlayer > 5 && inCategory > 5 && inSearch > 5 && inSettings > 5, device.Name + " did not visit every kind of screen: player " + inPlayer + " (full screen " + fullscreen + "), category " + inCategory + ", search " + inSearch + ", settings " + inSettings);
+                    Assert.True(inPlayer > 5 && inCategory > 5 && inSearch > 5 && inSettings > 5 && inFilms > 5, device.Name + " did not visit every kind of screen: player " + inPlayer + " (full screen " + fullscreen + "), category " + inCategory + ", search " + inSearch + ", settings " + inSettings + ", films " + inFilms);
                     r.App.Dispose();
                 }
             }

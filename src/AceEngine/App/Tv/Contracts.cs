@@ -102,8 +102,8 @@ namespace AceEngine.App.Tv
         public string Reason;
         /// <summary>Peers + seeds.</summary>
         public int Score { get { return Peers + Seeds; } }
-        /// <summary>The number to display: "4+", "12"...</summary>
-        public string PeersText { get { return Score.ToString(System.Globalization.CultureInfo.InvariantCulture) + (Verified && AtLeast ? "+" : ""); } }
+        /// <summary>The number to display: "4+", "12"...; empty for the channels of the web, that have no peers.</summary>
+        public string PeersText { get { return Score == 0 ? "" : Score.ToString(System.Globalization.CultureInfo.InvariantCulture) + (Verified && AtLeast ? "+" : ""); } }
         /// <summary>List order key (higher first): the verified ones before those that only have the raw count, by observed peers and then by estimate.</summary>
         public long OrderKey { get { return Verified ? 1000000L * Peers + Estimated : Score; } }
         public bool IsLive { get { return State == LinkState.Good; } }
@@ -217,7 +217,7 @@ namespace AceEngine.App.Tv
         /// <summary>Minimum resolution of the channels shown: 0 (Cualquiera), 720, 1080 or 2160 (4K). A channel without a recognizable quality only shows with Cualquiera.</summary>
         public int MinResolution = 0;
         /// <summary>Language of the categories and the search: "" (Todos) or a code ("es", "en", "pt", "pl"...). Channels of unknown language show with Todos and with "es".</summary>
-        public string Language = "";
+        public string Language = "es";
         /// <summary>Maximum upload in KB/s (upload is always on). One of UploadStepsKBps.</summary>
         public int UploadKBps = 512;
         public bool UpnpEnabled = true;
@@ -229,6 +229,19 @@ namespace AceEngine.App.Tv
         public bool TsServiceEnabled = false;
         /// <summary>Central Ace search: ON by default (user decision, 17-10-2026; signatures validated against the real service).</summary>
         public bool AceSearchEnabled = true;
+        /// <summary>
+        /// The subtitles that go with each language of the sound, as they were left the last time: "en" -> "es", and "es" -> "" (none). Two letters. For a language that is not here, those of any other
+        /// that is not Spanish (AnyForeign).
+        /// </summary>
+        public readonly Dictionary<string, string> SubtitleFor = new Dictionary<string, string>(StringComparer.Ordinal) { { "es", "" }, { AnyForeign, "es" } };
+        public const string AnyForeign = "*";
+
+        /// <summary>The language of the subtitles with that sound; empty = none.</summary>
+        public string SubtitlesWith(string sound)
+        {
+            string s;
+            return SubtitleFor.TryGetValue(sound, out s) || SubtitleFor.TryGetValue(AnyForeign, out s) ? s : "";
+        }
         public event Action Changed;
         public void NotifyChanged() { var h = Changed; if (h != null) h(); }
     }
@@ -250,6 +263,14 @@ namespace AceEngine.App.Tv
         public ISearchService Search;
         public INetworkServices Network;
         public IPlaybackFactory Playback;
+        /// <summary>Films: the search in the user's servers and their cards.</summary>
+        public AceEngine.App.Movies.IMovieService Movies;
+        /// <summary>The servers the app searches by itself, to make their list again from Settings (null = none).</summary>
+        public AceEngine.App.IServerList Servers;
+        /// <summary>Subtitles for the films (null = none).</summary>
+        public AceEngine.App.Movies.ISubtitleService Subtitles;
+        /// <summary>The films and series that are half watched.</summary>
+        public AceEngine.App.Movies.WatchingStore Watching = new AceEngine.App.Movies.WatchingStore(null);
         /// <summary>Saves UserSettings to disk (null = not saved, in tests).</summary>
         public Action SaveSettings;
         /// <summary>The app goes to the background (Home, source change): stop probing and network. What is needed is created again on use.</summary>

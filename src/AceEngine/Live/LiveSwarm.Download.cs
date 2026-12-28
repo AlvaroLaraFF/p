@@ -347,7 +347,7 @@ namespace AceEngine.Live
         {
             ulong idx; int chunk;
             if (!LiveWire.TryParseRequest(msg, out idx, out chunk)) throw new LiveProtocolViolation("REQUEST with wrong length");
-            if (_lo.UploadSlots <= 0 || peer.AmChoking) return;
+            if (_lo.UploadSlots <= 0 || peer.AmChoking || peer.QueuedBytes > P2P.PeerConnection.MaxQueuedBytes) return;
             LivePiece p;
             if (!_store.TryGetValue((long)idx, out p) || chunk >= _chunks) return;
             int off = chunk * _cl;

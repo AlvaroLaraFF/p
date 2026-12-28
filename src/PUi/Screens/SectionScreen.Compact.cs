@@ -38,7 +38,7 @@ namespace PUi.Screens
         private void LayoutNav()
         {
             var st = Ctx.Style;
-            for (int i = 0; i < 3; i++) RailItems[i].R = st.NavItem[i];
+            for (int i = 0; i < RailItems.Length; i++) RailItems[i].R = st.NavItem[i];
         }
 
         // ---------------------------------------------------------------- touch targets of the chrome
@@ -87,7 +87,7 @@ namespace PUi.Screens
             var bounds = new SKRect((float)Math.Floor(b.Left) - 4, (float)Math.Floor(b.Top) - 4, (float)Math.Ceiling(b.Right) + 4, (float)Math.Ceiling(b.Bottom) + 4);
             var img = Ctx.Sprites.Get("cnav|" + Ctx.Kind + "|" + (int)Section + "|" + (int)st.W + "x" + (int)st.H, bounds, Ctx.K, cv => DrawNavStatic(cv));
             gx.DrawImage(c, img, bounds);
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < RailItems.Length; i++)
             {
                 var it = RailItems[i];
                 float f = it.Focus.Value(now), ring = it.Ring.Value(now);
@@ -125,7 +125,7 @@ namespace PUi.Screens
                 gx.FillRR(c, b, st.NavBoxRadius, Tokens.C(20, 20, 34, 0.72f));
                 gx.StrokeRR(c, b, st.NavBoxRadius, 1, Tokens.White(0.10f));
             }
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < RailItems.Length; i++)
             {
                 var it = RailItems[i];
                 bool active = i == (int)Section;

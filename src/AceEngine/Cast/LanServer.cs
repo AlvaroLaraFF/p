@@ -274,7 +274,7 @@ namespace AceEngine.Cast
                 TcpClient client;
                 try { client = await _listener.AcceptTcpClientAsync().ConfigureAwait(false); }
                 catch (ObjectDisposedException) { break; }
-                catch (SocketException) { if (_cts.IsCancellationRequested) break; continue; }
+                catch (SocketException) { if (_cts.IsCancellationRequested) break; await Task.Delay(100).ConfigureAwait(false); continue; }       // without descriptors left it fails at once, again and again
                 catch (InvalidOperationException) { break; }
 
                 var remote = Remote(client);

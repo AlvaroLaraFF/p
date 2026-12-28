@@ -47,12 +47,12 @@ Usage:
                                                Of the live channels of the lists, how many a Chromecast could take (H.264 + AAC) and why the rest cannot.
   ace dlna-scan [--seconds S] [--only IP]      Finds the UPnP/DLNA MediaRenderers (Smart TVs) of the network and asks them read-only questions (accepted formats, state). Plays nothing.
   ace probe <link>                             Health probe of a link: trackers (HTTP/UDP scrape), announce/DHT alternative, score.
-  ace search <text> [--ace] [--m3u LIST] [--provider URL] [--explore KIND] [--max N]
-                                               Search like the app's: channels from --m3u (local) and from the providers (--provider URL of a /search; --ace = Ace's central search).
+  ace search <text> [--ace] [--m3u LIST] [--provider URL] [--directory ADDR] [--explore KIND] [--max N]
+                                               Search like the app's: channels from --m3u (local) and from the providers (--provider URL of a /search; --directory = the channel servers of a directory; --ace = Ace's central search).
       ace search <text> --ace --raw [--host URL] [--all-variants] [--page N] [--page-size N] [--timeout S]
                                                Raw signed request to the central search: HTTP status, body, response signature and decoded JSON (diagnostics).
-  ace movie <title> [--pick N [--release N] [--play]] [--year N] [--season N --episode N] [--server ADDR[,ADDR...]] [--no-archive] [--config FILE]
-                                               Searches films in the movie servers (IP:port or URL, up to 20 at once) and in the Internet Archive. --pick shows the versions of a result
+  ace movie <title> [--pick N [--release N] [--play]] [--year N] [--season N --episode N] [--server ADDR[,ADDR...]] [--directory ADDR] [--no-archive] [--config FILE]
+                                               Searches films in the movie servers (IP:port or URL; --directory reads them from a list) and in the Internet Archive. --pick shows the versions of a result
                                                and --play plays one (the best by default): it prints the local URL, to open it in a browser or in VLC.
   ace scrape <tracker> [infohash...] [--random N]   ONE batch scrape request (UDP up to 70, HTTP up to 50 infohashes) to a tracker; batch diagnostics.
       list/m3u options: --max N (probe only N)  --skip N (skip the first N)  --seconds N (maximum time, 300)  --all (also show dead and unknown)

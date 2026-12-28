@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -52,7 +53,9 @@ namespace AceEngine.Probe
         /// IdleRetryConcurrency at once and take IdleRetryPause of breather after each attempt; the first pass and the renewal of expiring cards do not change. It returns to the normal pace as
         /// soon as activity is reported (attempts in progress finish on their own and nothing is cancelled).
         /// </summary>
-        public void SetResting(bool resting) { _resting = resting; }
+        public void SetResting(bool resting) { if (resting && !_resting) Interlocked.Exchange(ref _restingAt, Stopwatch.GetTimestamp()); _resting = resting; }
+        private long _restingAt;
+        private bool Abandoned { get { return _resting && (Stopwatch.GetTimestamp() - Interlocked.Read(ref _restingAt)) / (double)Stopwatch.Frequency > _opt.IdleStopAfter.TotalSeconds; } }
 
         private async Task AcquireRetrySlotAsync(CancellationToken ct)
         {
@@ -165,6 +168,7 @@ namespace AceEngine.Probe
                 int cycle = 0;
                 while (!ct.IsCancellationRequested)
                 {
+                    if (cycle > 0) await WhileAbandonedAsync(ct).ConfigureAwait(false);
                     await RunCycleAsync(ct, ++cycle).ConfigureAwait(false);
                     first.TrySetResult(true);
                     await Task.Delay(_opt.CycleInterval, ct).ConfigureAwait(false);
@@ -173,6 +177,8 @@ namespace AceEngine.Probe
             catch (OperationCanceledException) { first.TrySetCanceled(); }
             catch (Exception ex) { AceLog.Warn(Tag, "cycle: " + ex.Message); first.TrySetException(ex); }
         }
+
+        private async Task WhileAbandonedAsync(CancellationToken ct) { while (Abandoned) await Task.Delay(1000, ct).ConfigureAwait(false); }
 
         private async Task RunCycleAsync(CancellationToken ct, int cycle)
         {
@@ -213,6 +219,7 @@ namespace AceEngine.Probe
             {
                 ct.ThrowIfCancellationRequested();
                 bool limited = group[e.Key] == 2;
+                if (group[e.Key] > 0) await WhileAbandonedAsync(ct).ConfigureAwait(false);               // also here: at the pace of the rest, a pass over a long list takes longer than the limit
                 if (limited) await AcquireRetrySlotAsync(ct).ConfigureAwait(false);                       // throws if cancelled while waiting: it does not hold the slot
                 try { await sem.WaitAsync(ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { if (limited) Interlocked.Decrement(ref _retryRunning); throw; }

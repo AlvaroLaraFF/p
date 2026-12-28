@@ -67,6 +67,9 @@ done
 
 export JAVA_HOME PATH="$JAVA_HOME/bin:$DOTNET_DIR:$PATH" DOTNET_ROOT="$DOTNET_DIR" DOTNET_CLI_TELEMETRY_OPTOUT=1 ANDROID_HOME
 
+# Hides the values of the keys (tmdbKey, openSubtitlesKey...) when showing a configuration.
+mask_keys() { sed -E 's/("[A-Za-z]*Key": *")[^"]+/\1***/g' "$1"; }
+
 # Builds the apk (unless --no-build) and checks it for what a Fire TV and an Android TV need (tools/apkcheck.py): sets APK.
 build_apk() {
   local RID_ARG=()
@@ -176,7 +179,7 @@ if udp == "1" and pc_ip:
     log.setdefault("enabled", True); log.setdefault("host", pc_ip); log.setdefault("port", int(port))
 print(json.dumps(cfg))
 PY
-  echo "   -> $EXT_DIR/$DEV_CONFIG_NAME: $(cat "$TMPCFG")"
+  echo "   -> $EXT_DIR/$DEV_CONFIG_NAME: $(mask_keys "$TMPCFG")"
   "${A[@]}" shell mkdir -p "$EXT_DIR"
   "${A[@]}" push "$TMPCFG" "$EXT_DIR/$DEV_CONFIG_NAME" | tail -1
   rm -f "$TMPCFG"

@@ -315,7 +315,7 @@ namespace AceEngine.Tests.Sources
         }
 
         [Fact]
-        public async Task OnlyTheFirstTxtRecordIsUsed()
+        public async Task OfSeveralRecordsWithoutADateTheFirstIsUsed()
         {
             using (var dns = new FakeDnsServer())
             {
@@ -325,6 +325,26 @@ namespace AceEngine.Tests.Sources
                 var tree = await new MyLinksPasteClient(new DnsTxtClient(o)).FetchAsync("a", CancellationToken.None);
                 Assert.Equal("primero", tree.Entries.Single().Name);
             }
+        }
+
+        [Fact]
+        public async Task OfSeveralVersionsOfAListTheLatestIsUsedInAnyOrder()
+        {
+            Func<string, string, string> version = (date, name) => FakeDnsServer.EncodeRecord(new List<object>
+            {
+                new Dictionary<string, object> { { "name", "Actualizado: " + date + " UTC" }, { "url", "" } },
+                new Dictionary<string, object> { { "name", name }, { "url", "acestream://c8c33b2673efe7f386790c5966643820578f3535" } }
+            }, true);
+            var records = new[] { version("30/11/2026 23:59", "vieja"), "esto no es base64 valido!!", version("02/12/2026 15:00", "nueva"), version("02/12/2026 09:30", "de la mañana") };
+            for (int i = 0; i < records.Length; i++)
+                using (var dns = new FakeDnsServer())
+                {
+                    dns.Add("a.elcano.top", records.Skip(i).Concat(records.Take(i)).ToArray());
+                    var o = new DnsOptions { Servers = new List<string> { "127.0.0.1" }, Port = dns.Port, Timeout = TimeSpan.FromSeconds(2), UseDohFallback = false };
+                    var tree = await new MyLinksPasteClient(new DnsTxtClient(o)).FetchAsync("a", CancellationToken.None);
+                    Assert.Contains(tree.Entries, e => e.Name == "nueva");
+                    Assert.DoesNotContain(tree.Entries, e => e.Name == "vieja" || e.Name == "de la mañana");
+                }
         }
     }
 

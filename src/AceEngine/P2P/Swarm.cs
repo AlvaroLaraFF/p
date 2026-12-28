@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using AceEngine.App.Movies;
 using AceEngine.Bencode;
 using AceEngine.Streaming;
 using AceEngine.Transport;
@@ -192,6 +193,45 @@ namespace AceEngine.P2P
 
         // ---------- Metadata / file selection ----------
 
+        private static readonly HashSet<string> NeverVideo = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "exe", "msi", "scr", "bat", "cmd", "lnk", "apk", "dmg", "iso", "img", "bin", "cue", "txt", "nfo", "url", "htm", "html", "pdf", "epub", "doc", "docx", "jpg", "jpeg", "png", "gif", "srt", "sub", "idx"
+        };
+
+        /// <summary>Compressed files, also in volumes (.rar, .r00, .001).</summary>
+        private static bool IsArchive(TorrentFileEntry f)
+        {
+            var ext = MimeTypes.GetExtension(f.Path);
+            if (ext == "rar" || ext == "zip" || ext == "7z" || ext == "tar" || ext == "gz") return true;
+            return ext.Length == 3 && (ext[0] == 'r' || ext[0] == 'z' || ext[0] == '0') && char.IsDigit(ext[1]) && char.IsDigit(ext[2]);
+        }
+
+        /// <summary>The file to play when none is asked for: the first one that is not a sample or an advertisement beside the largest. In the torrent of a season that is the first episode.</summary>
+        internal static TorrentFileEntry PickFile(TorrentMeta meta) { return Videos(meta)[0]; }
+
+        /// <summary>The file of an episode. Nothing is played if it is not known which one it is.</summary>
+        internal static TorrentFileEntry PickFile(TorrentMeta meta, int season, int episode)
+        {
+            var videos = Videos(meta);
+            int i = EpisodeMark.Find(videos.Select(f => f.Path).ToArray(), season, episode);
+            if (i < 0) throw new NotSupportedException("no trae el episodio " + season + "x" + episode.ToString("00"));
+            return videos[i];
+        }
+
+        private static List<TorrentFileEntry> Videos(TorrentMeta meta)
+        {
+            var media = meta.GetFilesWithIndexes(MimeTypes.VideoExtensions);
+            if (media.Count > 0)
+            {
+                long largest = media.Max(f => f.Length);
+                if (meta.Files.Where(IsArchive).Sum(f => f.Length) / 5 > media.Sum(f => f.Length)) throw new NotSupportedException("el vídeo viene comprimido");      // what is not is the sample
+                return media.Where(f => f.Length >= largest / 5).ToList();
+            }
+            var file = meta.Files.FirstOrDefault(f => !f.IsPadding && !IsArchive(f) && !NeverVideo.Contains(MimeTypes.GetExtension(f.Path)));      // a name without a known extension can still be a video
+            if (file == null) throw new NotSupportedException(meta.Files.Any(IsArchive) ? "el vídeo viene comprimido" : "no trae ningún vídeo");
+            return new List<TorrentFileEntry> { file };
+        }
+
         private void ApplyMetadataLocked(TorrentMeta meta)
         {
             if (meta.IsLive) throw new NotSupportedException("el torrent es un directo");
@@ -202,7 +242,6 @@ namespace AceEngine.P2P
             if (meta.Pieces == null) throw new NotSupportedException("torrent Merkle sin 'pieces' no soportado");
 
             // File selection: the index is the position in info['files'].
-            var media = meta.GetFilesWithIndexes(MimeTypes.VideoExtensions);
             TorrentFileEntry file = null;
             if (_requestedFileIndex >= 0)
             {
@@ -210,8 +249,7 @@ namespace AceEngine.P2P
                 if (file == null) throw new ArgumentException("el torrent no tiene el fichero de indice " + _requestedFileIndex
                     + " (hay " + meta.Files.Count + ")");
             }
-            else if (media.Count > 0) file = media[0];
-            else file = meta.Files[0];
+            else file = PickFile(meta);
             _file = file;
             if (file.Length > 0)
             {
@@ -282,6 +320,7 @@ namespace AceEngine.P2P
                 int tp = _lastPiece - i;
                 if (tp >= _firstPiece && !needed.Contains(tp)) { needed.Add(tp); hi.Add(tp); _pinned.Add(tp); }
             }
+            for (int i = 0; i * (long)_pieceLen < _opt.KeepEndsBytes && i <= _lastPiece - _firstPiece; i++) { _pinned.Add(_firstPiece + i); _pinned.Add(_lastPiece - i); }
             _win.PrebufNeeded = needed;
             _win.PrebufHighPriority = hi;
             _prebufDone = needed.Count == 0;

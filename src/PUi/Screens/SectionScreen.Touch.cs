@@ -44,7 +44,7 @@ namespace PUi.Screens
 
         // ---------------------------------------------------------------- what a screen says about its touch layout
         /// <summary>true if the element is drawn shifted by the vertical scroll (false for fixed headers).</summary>
-        protected virtual bool ScrollsWithContent(Focusable f) { return true; }
+        protected virtual bool ScrollsWithContent(Focusable f) { return f != Magnifier || !HeaderIsFixed; }
 
         /// <summary>Where the element is on the screen right now (the layout position moved by the scroll and by any other shift the screen draws it with).</summary>
         protected virtual SKRect ScreenRect(Focusable f, double now, float scrollY) { return ScrollsWithContent(f) ? TouchHit.Offset(f.R, 0, -scrollY) : f.R; }
@@ -79,7 +79,7 @@ namespace PUi.Screens
                 if (!f.Enabled) continue;
                 var r = ScreenRect(f, now, sy);
                 if (r.Bottom < -60 || r.Top > canvas.Bottom + 60 || r.Right < -60 || r.Left > canvas.Right + 60) continue;       // far outside the screen: it cannot be touched
-                into.Add(new TouchTarget { Id = f.Id, Rect = r, Clip = ContentClip(f, now), Radius = RadiusOf(f), Focus = f });
+                into.Add(new TouchTarget { Id = f.Id, Rect = r, Clip = f == Magnifier ? CanvasRect : ContentClip(f, now), Radius = f == Magnifier ? r.Height / 2 : RadiusOf(f), Focus = f });
             }
         }
 

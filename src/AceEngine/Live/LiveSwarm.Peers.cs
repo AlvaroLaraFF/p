@@ -49,8 +49,10 @@ namespace AceEngine.Live
                 }
             }
             if (closeWhy != null) peer.Close(closeWhy);
-            if (id == LiveId.Piece || id == LiveId.Have || id == LiveId.Bitfield || id == LiveId.Unchoke) Changed.Pulse();
         }
+
+        /// <summary>Of the pieces that a peer says it has, the last ones: hours of a channel. It can announce a million, and each one takes memory.</summary>
+        private const int MaxBits = 20000;
 
         private void Dispatch(LivePeer peer, byte id, byte[] msg)
         {
@@ -106,7 +108,7 @@ namespace AceEngine.Live
                         if (!LiveWire.TryParseBitfield(msg, out first, out nbits, out off, out t0, out t1)) throw new LiveProtocolViolation("bad bitfield");
                         if (t0.HasValue) peer.SawTimestampsInHave = true; else peer.SawNoTimestamps = true;
                         int n = 0;
-                        for (int j = 0; j < nbits; j++)
+                        for (int j = Math.Max(0, nbits - MaxBits); j < nbits; j++)
                             if (LiveWire.BitAt(msg, off, j)) { peer.Have.Set((long)first + j); n++; }
                         peer.GotBitfield = true;
                         if (peer.HeadClaim < 0 || (long)first + nbits - 1 > peer.HeadClaim) peer.HeadClaim = (long)first + nbits - 1;

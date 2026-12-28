@@ -28,7 +28,7 @@ namespace PUi.Tests
             Assert.IsType<MainScreen>(r.App.Current);
             Assert.True(r.Checker.Stops > s1, "the category must stop its checking on leaving");
             int s2 = r.Checker.Stops;
-            r.App.GoSection(Section.Search); r.Advance(r.Now + 0.4);                        // to Search: leaves TV
+            r.App.Push(new SearchScreen()); r.Advance(r.Now + 0.4);                        // to Search: leaves TV
             Assert.IsType<SearchScreen>(r.App.Current);
             Assert.True(r.Checker.Stops > s2);
             int s3 = r.Checker.Stops;

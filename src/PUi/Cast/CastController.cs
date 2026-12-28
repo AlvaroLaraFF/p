@@ -130,8 +130,23 @@ namespace PUi.Cast
         /// </summary>
         public void WarmUp()
         {
+            LookForChromecasts(true);
             lock (_gate) { if (_disposed || _status.IsActive) return; }
             StartScan(false);
+        }
+
+        /// <summary>The app goes to the background: nothing is looked for until WarmUp, unless something is being sent.</summary>
+        public void Rest()
+        {
+            if (Busy) return;
+            EndSearch();
+            LookForChromecasts(false);
+        }
+
+        private void LookForChromecasts(bool on)
+        {
+            if (_bridge == null) return;
+            try { _bridge.SetSearching(on); } catch (Exception ex) { AceLog.Warn(Tag, "bridge search: " + ex.Message); }
         }
 
         public void EndSearch()

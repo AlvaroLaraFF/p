@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using AceEngine.App.Crawl;
 using AceEngine.Sources;
 using AceEngine.Util;
 
@@ -57,6 +58,69 @@ namespace AceEngine.App.Tv
 
         /// <summary>Deadline to load each list (the TV network may be slow, but a hung list must not leave the catalog loading forever).</summary>
         public TimeSpan ListTimeout = TimeSpan.FromSeconds(45);
+
+        /// <summary>Lists that go after the configured ones. To be set before Start.</summary>
+        internal IReadOnlyList<ListSource> Others = new ListSource[0];
+
+        private FoundChannels _found = new FoundChannels(), _shown;              // under _gate; nobody changes them once they are here
+        private volatile List<LinkEntry> _listed = new List<LinkEntry>();         // what the lists say
+
+        /// <summary>Channels that are in none of the lists and arrive when they are found. They go after the others, without the ones whose name is already there.</summary>
+        internal FoundChannels Found
+        {
+            get { lock (_gate) return _found; }
+            set
+            {
+                lock (_gate)
+                {
+                    _found = value ?? new FoundChannels();
+                    if (_disposed || _running || !_started) return;              // the load in progress, or the first one, will show them
+                    _running = true;
+                    _loadTask = Task.Run(() => ShowFound());
+                }
+            }
+        }
+
+        private void ShowFound()
+        {
+            do
+            {
+                try
+                {
+                    var now = _state;
+                    var content = WithFound();
+                    Publish(content, content.Channels.Count > 0 ? CatalogState.Ready : now.Value, content.Channels.Count > 0 && (now.Error == ErrorNoLists || now.Error == ErrorNoChannels) ? "" : now.Error);
+                }
+                catch (Exception ex) { AceLog.Error(Tag, "the channels that were found could not be added: " + ex); }
+            } while (!Finished());
+        }
+
+        /// <summary>false if meanwhile others have been found.</summary>
+        private bool Finished()
+        {
+            lock (_gate)
+            {
+                if (!_disposed && !ReferenceEquals(_found, _shown)) return false;
+                _running = false;
+                return true;
+            }
+        }
+
+        private CatalogSnapshot WithFound()
+        {
+            lock (_gate) _shown = _found;
+            if (_shown.Entries.Count == 0) return CatalogBuilder.Build(_listed);
+            var listed = _listed.Where(e => !_shown.Silent.Contains(e.Url)).ToList();
+            var names = new HashSet<string>(listed.Select(e => ChannelNames.Key(e.Name)), StringComparer.Ordinal);
+            return CatalogBuilder.Build(listed.Concat(_shown.Entries.Where(e => names.Add(ChannelNames.Key(e.Name)))));
+        }
+
+        private volatile List<LinkEntry> _spare = new List<LinkEntry>();
+        /// <summary>Other addresses of channels that are shown: see PublicLists.Join.</summary>
+        internal IReadOnlyList<LinkEntry> Spare { get { return _spare; } }
+
+        /// <summary>The channels of the lists that are only in Spanish.</summary>
+        internal IReadOnlyList<LinkEntry> InSpanish { get { return _listed.Where(e => e.Language == "es" && e.Kind == LinkKind.HttpStream).ToList(); } }
 
         /// <param name="dataDir">App data directory (the copy goes in data/catalog.json). null = no copy on disk.</param>
         public CatalogService(AppConfig config, IListLoader loader, string dataDir = null)
@@ -128,9 +192,10 @@ namespace AceEngine.App.Tv
             {
                 if (retry) Publish(CatalogSnapshot.Empty, CatalogState.Loading, "");
                 var sources = Sources();
-                if (sources.Count == 0) { Publish(CatalogSnapshot.Empty, CatalogState.Failed, ErrorNoLists); return; }
+                if (sources.Count == 0 && Found.Entries.Count == 0) { Publish(CatalogSnapshot.Empty, CatalogState.Failed, ErrorNoLists); return; }
                 var ids = new List<string>(sources.Count);
                 foreach (var s in sources) ids.Add(ListId(s));
+                var open = new HashSet<string>(sources.Where(s => s.Language.Length > 0).Select(ListId), StringComparer.Ordinal);
 
                 // 1) the saved copy: shown right away (if it is for the current lists)
                 var cached = ReadCache(ids);
@@ -141,7 +206,8 @@ namespace AceEngine.App.Tv
                 }
                 if (cached.Count > 0)
                 {
-                    var fromCopy = Merge(ids, null, cached);
+                    _listed = Merge(ids, open, null, cached);
+                    var fromCopy = WithFound();
                     if (fromCopy.Channels.Count > 0) Publish(fromCopy, CatalogState.Ready, "");
                 }
                 if (ct.IsCancellationRequested) return;
@@ -166,7 +232,8 @@ namespace AceEngine.App.Tv
                     }
                 }
                 foreach (var kv in fresh) _memory[kv.Key] = kv.Value;
-                var content = Merge(ids, fresh, cached);
+                _listed = Merge(ids, open, fresh, cached);
+                var content = WithFound();
                 CatalogState state;
                 string error = "";
                 if (content.Channels.Count == 0)
@@ -194,7 +261,7 @@ namespace AceEngine.App.Tv
             }
             finally
             {
-                lock (_gate) _running = false;
+                if (!Finished()) ShowFound();
             }
         }
 
@@ -202,14 +269,13 @@ namespace AceEngine.App.Tv
         {
             var res = new List<ListSource>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var s in _config.Lists.ToArray())
+            foreach (var s in _config.Lists.Take(AppConfig.MaxLists).Concat(Others).ToArray())
             {
                 if (s == null) continue;
                 string norm;
                 InputClassifier.Classify(s.Code, out norm);
                 if (!seen.Add(norm)) continue;
                 res.Add(s);
-                if (res.Count >= AppConfig.MaxLists) break;
             }
             return res;
         }
@@ -253,16 +319,19 @@ namespace AceEngine.App.Tv
         }
 
         /// <summary>Joins the lists in the configuration order (not in arrival order) so that the categories always come out in the same order.</summary>
-        private static CatalogSnapshot Merge(List<string> ids, Dictionary<string, List<LinkEntry>> fresh, Dictionary<string, List<LinkEntry>> cached)
+        private List<LinkEntry> Merge(List<string> ids, HashSet<string> open, Dictionary<string, List<LinkEntry>> fresh, Dictionary<string, List<LinkEntry>> cached)
         {
-            var all = new List<LinkEntry>();
+            List<LinkEntry> all = new List<LinkEntry>(), spare = new List<LinkEntry>();
+            var ours = new List<IReadOnlyList<LinkEntry>>();                  // the ones that share categories go together, after the others
             foreach (var id in ids)
             {
                 List<LinkEntry> l;
-                if (fresh != null && fresh.TryGetValue(id, out l)) all.AddRange(l);
-                else if (cached != null && cached.TryGetValue(id, out l)) all.AddRange(l);
+                if (!(fresh != null && fresh.TryGetValue(id, out l)) && !(cached != null && cached.TryGetValue(id, out l))) continue;
+                if (open.Contains(id)) ours.Add(l); else all.AddRange(l);
             }
-            return CatalogBuilder.Build(all);
+            all.AddRange(PublicLists.Join(ours, spare));
+            _spare = spare;
+            return all;
         }
 
         // ---------- Publication ----------
@@ -348,6 +417,7 @@ namespace AceEngine.App.Tv
                         if (name == null || url == null || url.Length > MyLinksPasteClient.MaxUrlLength) continue;
                         var e = LinkEntry.FromUrl(TvFiles.Clip(name, MyLinksPasteClient.MaxNameLength), url, group == null ? null : TvFiles.Clip(group, 200));
                         if (!e.IsProbeable) continue;
+                        if (cols.Count > 3) e.Language = ChannelLanguages.Normalize(cols[3] as string);
                         entries.Add(e);
                         if (entries.Count >= MaxEntriesPerList || ++total >= MaxCachedEntries) break;
                     }
@@ -376,7 +446,7 @@ namespace AceEngine.App.Tv
                 foreach (var e in l)
                 {
                     if (total >= MaxCachedEntries) break;
-                    rows.Add(new object[] { e.Name ?? "", e.Url ?? "", e.Group ?? "" });
+                    rows.Add(e.Language.Length > 0 ? new object[] { e.Name ?? "", e.Url ?? "", e.Group ?? "", e.Language } : new object[] { e.Name ?? "", e.Url ?? "", e.Group ?? "" });
                     total++;
                 }
                 lists.Add(new Dictionary<string, object> { { "id", id }, { "entries", rows } });

@@ -26,6 +26,8 @@ namespace AceEngine.P2P
         public int? FileIndex;
         /// <summary>File to play by its path inside the torrent (or only its name), when the index is not known. FileIndex wins.</summary>
         public string FilePath;
+        /// <summary>The episode to play, in the torrent of a season. FileIndex and FilePath win.</summary>
+        public int? Season, Episode;
         /// <summary>Multi-quality transport: quality to play (the first one by default).</summary>
         public int? QualityIndex;
         /// <summary>Resolution already done by the caller (for example `ace measure`, which wants to keep the peers that served the descriptor). Null = it is resolved here.</summary>
@@ -414,6 +416,7 @@ namespace AceEngine.P2P
                         meta = tf.Torrent;
                         infoHash = meta.InfoHash;
                         if (!fileIndex.HasValue && !string.IsNullOrEmpty(options.FilePath)) fileIndex = FindFile(meta, options.FilePath);
+                        if (!fileIndex.HasValue && options.Season.HasValue && options.Episode.HasValue) fileIndex = Swarm.PickFile(meta, options.Season.Value, options.Episode.Value).Index;
                         break;
                     }
                 default:
@@ -449,6 +452,13 @@ namespace AceEngine.P2P
                 ?? meta.Files.FirstOrDefault(x => x.Path.EndsWith("/" + path, StringComparison.OrdinalIgnoreCase) || string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
             if (f == null) throw new ArgumentException("el torrent no contiene el fichero '" + path + "'");
             return f.Index;
+        }
+
+        /// <summary>A channel of the web served as one stream (HlsSession); null if it is for the player to open it as it is.</summary>
+        public async Task<OpenedStream> OpenWebAsync(string address, CancellationToken ct)
+        {
+            var session = await HlsSession.OpenAsync(address, s => _server.Unregister(s.Id), ct).ConfigureAwait(false);
+            return session == null ? null : new OpenedStream { Session = session, Url = _server.Register(session) };
         }
 
         private async Task<OpenedStream> OpenLiveAsync(TransportFile tf, OpenOptions options, CancellationToken ct, string requestedContentId = null, IList<IPEndPoint> initialPeers = null)

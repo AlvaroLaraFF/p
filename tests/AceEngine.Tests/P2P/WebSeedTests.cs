@@ -16,6 +16,55 @@ using Xunit;
 
 namespace AceEngine.Tests.P2P
 {
+    /// <summary>A small file server on the loopback, with ranges.</summary>
+    internal sealed class FileServer : IDisposable
+    {
+        private readonly HttpListener _l = new HttpListener();
+        public readonly Dictionary<string, byte[]> Files = new Dictionary<string, byte[]>();
+        public readonly ConcurrentQueue<string> Requests = new ConcurrentQueue<string>();
+        public int Status;                  // non-zero = always this error
+        public string RedirectTo;
+        public string Url { get; private set; }
+
+        public FileServer()
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            Url = "http://127.0.0.1:" + port + "/";
+            _l.Prefixes.Add(Url);
+            _l.Start();
+            Task.Run(async () => { while (true) { HttpListenerContext c; try { c = await _l.GetContextAsync(); } catch { return; } var x = Task.Run(() => Serve(c)); } });
+        }
+
+        private void Serve(HttpListenerContext c)
+        {
+            try
+            {
+                var path = c.Request.RawUrl.TrimStart('/');
+                Requests.Enqueue(path + " " + c.Request.Headers["Range"]);
+                byte[] data;
+                if (Status != 0) c.Response.StatusCode = Status;
+                else if (RedirectTo != null) { c.Response.StatusCode = 302; c.Response.Headers["Location"] = RedirectTo + path; }
+                else if (!Files.TryGetValue(path, out data)) c.Response.StatusCode = 404;
+                else
+                {
+                    if (c.Request.Headers["Range"] == null) { c.Response.OutputStream.Write(data, 0, data.Length); c.Response.Close(); return; }
+                    var r = c.Request.Headers["Range"].Substring("bytes=".Length).Split('-').Select(int.Parse).ToArray();
+                    int to = Math.Min(r[1], data.Length - 1);
+                    c.Response.StatusCode = 206;
+                    c.Response.Headers["Content-Range"] = "bytes " + r[0] + "-" + to + "/" + data.Length;
+                    c.Response.OutputStream.Write(data, r[0], to - r[0] + 1);
+                }
+                c.Response.Close();
+            }
+            catch { }
+        }
+
+        public void Dispose() { _l.Close(); }
+    }
+
     /// <summary>Web seeds (BEP 19) end to end on the loopback: the whole engine against a small file server.</summary>
     public class WebSeedTests : IDisposable
     {
@@ -29,53 +78,6 @@ namespace AceEngine.Tests.P2P
         }
 
         private T Own<T>(T d) where T : IDisposable { _disposables.Add(d); return d; }
-
-        private sealed class FileServer : IDisposable
-        {
-            private readonly HttpListener _l = new HttpListener();
-            public readonly Dictionary<string, byte[]> Files = new Dictionary<string, byte[]>();
-            public readonly ConcurrentQueue<string> Requests = new ConcurrentQueue<string>();
-            public int Status;                  // non-zero = always this error
-            public string RedirectTo;
-            public string Url { get; private set; }
-
-            public FileServer()
-            {
-                var probe = new TcpListener(IPAddress.Loopback, 0);
-                probe.Start();
-                int port = ((IPEndPoint)probe.LocalEndpoint).Port;
-                probe.Stop();
-                Url = "http://127.0.0.1:" + port + "/";
-                _l.Prefixes.Add(Url);
-                _l.Start();
-                Task.Run(async () => { while (true) { HttpListenerContext c; try { c = await _l.GetContextAsync(); } catch { return; } var x = Task.Run(() => Serve(c)); } });
-            }
-
-            private void Serve(HttpListenerContext c)
-            {
-                try
-                {
-                    var path = c.Request.RawUrl.TrimStart('/');
-                    Requests.Enqueue(path + " " + c.Request.Headers["Range"]);
-                    byte[] data;
-                    if (Status != 0) c.Response.StatusCode = Status;
-                    else if (RedirectTo != null) { c.Response.StatusCode = 302; c.Response.Headers["Location"] = RedirectTo + path; }
-                    else if (!Files.TryGetValue(path, out data)) c.Response.StatusCode = 404;
-                    else
-                    {
-                        var r = c.Request.Headers["Range"].Substring("bytes=".Length).Split('-').Select(int.Parse).ToArray();
-                        int to = Math.Min(r[1], data.Length - 1);
-                        c.Response.StatusCode = 206;
-                        c.Response.Headers["Content-Range"] = "bytes " + r[0] + "-" + to + "/" + data.Length;
-                        c.Response.OutputStream.Write(data, r[0], to - r[0] + 1);
-                    }
-                    c.Response.Close();
-                }
-                catch { }
-            }
-
-            public void Dispose() { _l.Close(); }
-        }
 
         private AceEngineHost Host(Action<EngineOptions> tweak = null, bool trustLoopback = true)
         {

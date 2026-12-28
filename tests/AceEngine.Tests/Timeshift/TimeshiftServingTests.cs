@@ -190,8 +190,9 @@ namespace AceEngine.Tests.Timeshift
                     await c.ReadBytesAsync(512 * 1024);
                     await Task.Delay(1500);
                     Assert.False(h.Session.GetTimeshift().ReaderEvicted);
-                    await Task.Delay(8000);                                                     // 32+ s of stream without reading: the cursor leaves the window
+                    // without reading, the cursor leaves the window; how soon depends on how much the system keeps for the connection, which can be several MB
                     var snap = h.Session.GetTimeshift();
+                    for (var t = System.Diagnostics.Stopwatch.StartNew(); !snap.ReaderEvicted && t.Elapsed.TotalSeconds < 30; snap = h.Session.GetTimeshift()) await Task.Delay(200);
                     Assert.True(snap.ReaderEvicted, "the cursor should have been evicted: behind=" + snap.ReaderBehindMs + " window=" + snap.Window.TotalMilliseconds);
                     // the client unblocks: it receives what was already in the socket buffers and then the end of stream, cleanly
                     bool open = true;

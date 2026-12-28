@@ -18,6 +18,8 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
     <PackageReference Include="SkiaSharp" Version="1.60.3" PrivateAssets="all" ExcludeAssets="runtime;native;build" />
+    <!-- the TV does not have SocketsHttpHandler.ConnectCallback: there the names are asked to the DNS -->
+    <Compile Remove="Host\KnownHostsHandler.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
     <PackageReference Include="SkiaSharp" Version="2.88.9" />

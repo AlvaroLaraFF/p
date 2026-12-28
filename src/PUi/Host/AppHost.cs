@@ -69,6 +69,8 @@ namespace PUi.Host
             UdpLog.Info("app", StartupDiagnostics.RuntimeLine());
         }
 
+        private int _pauses;                                          // it changes with each pause and each return
+
         /// <summary>Logs the memory state and starts the periodic CPU, memory and interface statistics ([stats] lines) if the configuration asks for them.</summary>
         public void StartMonitoring()
         {
@@ -118,12 +120,17 @@ namespace PUi.Host
             if (_hooks.BeforePause != null) _hooks.BeforePause();
             if (_app != null) _app.OnPause();
             // In the background no memory is held: after stopping the engine, a full collection frees the live-stream buffers (without this the heap stays at ~57 MiB while the app is on Home)
-            Task.Run(async () => { await Task.Delay(1500).ConfigureAwait(false); GC.Collect(2, GCCollectionMode.Forced, true); GC.WaitForPendingFinalizers(); GC.Collect(); UdpLog.Info("app", "memory freed after the pause: " + (GC.GetTotalMemory(false) >> 20) + " MiB managed"); });
+            // (unless it has already come back: it would stop the picture)
+            int turn = Interlocked.Increment(ref _pauses);
+            if (_monitor != null) _monitor.Stop();
+            Task.Run(async () => { await Task.Delay(2500).ConfigureAwait(false); if (turn != Volatile.Read(ref _pauses)) return; GC.Collect(2, GCCollectionMode.Forced, true); GC.WaitForPendingFinalizers(); GC.Collect(); UdpLog.Info("app", "memory freed after the pause: " + (GC.GetTotalMemory(false) >> 20) + " MiB managed"); });
         }
 
         /// <summary>The platform is visible again. See the class remarks for the order.</summary>
         public void Resume()
         {
+            Interlocked.Increment(ref _pauses);
+            if (_monitor != null) _monitor.Start(Config.StatsIntervalSeconds);
             if (_app != null) _app.OnResume();
             if (_hooks.AfterResume != null) _hooks.AfterResume();
         }

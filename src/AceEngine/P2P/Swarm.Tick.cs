@@ -76,7 +76,7 @@ namespace AceEngine.P2P
                             }
                         }
                         // Full of peers: one that has been choking us for 45 s without giving a single byte is dropped, to make room for new candidates
-                        if (_all.Count >= _opt.MaxPeers - 1 && _cands.Values.Any(c => !c.InUse && c.NextAttemptMs <= now))
+                        if (_peers.Count >= _opt.MaxPeers - 1 && _cands.Values.Any(c => !c.InUse && c.NextAttemptMs <= now))
                         {
                             var victim = _peers.Where(p => p.PeerChoking && p.Down.Total == 0 && now - p.CreatedMs > 45000)
                                 .OrderBy(p => p.CreatedMs).FirstOrDefault();

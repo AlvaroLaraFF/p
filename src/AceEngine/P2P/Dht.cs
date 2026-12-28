@@ -353,6 +353,7 @@ namespace AceEngine.P2P
                 var peersSeen = new HashSet<string>();
                 int inFlight = 0;
                 int queries = 0;
+                int version = 0;                                  // under gate: it goes up when there may be somebody else to ask
                 var gate = new object();
 
                 // Seed: table of the closest known nodes and bootstrap.
@@ -401,13 +402,17 @@ namespace AceEngine.P2P
                 {
                     while (!token.IsCancellationRequested)
                     {
+                        int seen;
+                        lock (gate) seen = version;
                         var n = pick();
                         if (n == null)
                         {
-                            bool others;
-                            lock (gate) others = inFlight > 0;
-                            if (!others) return;
-                            await Task.Delay(40, token).ConfigureAwait(false);
+                            // choosing goes through thousands of nodes: it is not done again until something has changed
+                            while (true)
+                            {
+                                lock (gate) { if (version != seen) break; if (inFlight == 0) return; }
+                                await Task.Delay(40, token).ConfigureAwait(false);
+                            }
                             continue;
                         }
                         try
@@ -473,7 +478,7 @@ namespace AceEngine.P2P
                         catch (OperationCanceledException) { return; }
                         finally
                         {
-                            lock (gate) inFlight--;
+                            lock (gate) { inFlight--; version++; }
                         }
                         lock (gate) { if (queries > 600) return; }
                     }

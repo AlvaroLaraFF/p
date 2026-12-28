@@ -45,6 +45,9 @@ namespace AceEngine.Live
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly ConcurrentQueue<byte[]> _sendQueue = new ConcurrentQueue<byte[]>();
         private readonly SemaphoreSlim _sendSignal = new SemaphoreSlim(0);
+        private long _queued;
+        /// <summary>See PeerConnection.QueuedBytes.</summary>
+        internal long QueuedBytes { get { return Interlocked.Read(ref _queued); } }
         private int _closed;
         private ILivePeerHost _host;
 
@@ -251,6 +254,7 @@ namespace AceEngine.Live
             var writer = Task.Run(WriteLoopAsync);
             SentExtend = true;
             var ext = _host.BuildExtendFrame(this);
+            Interlocked.Add(ref _queued, ext.Length);
             _sendQueue.Enqueue(ext);
             _sendSignal.Release();
             return await ReadLoopAsync().ConfigureAwait(false);
@@ -288,6 +292,7 @@ namespace AceEngine.Live
                     byte[] frame;
                     while (_sendQueue.TryDequeue(out frame))
                     {
+                        Interlocked.Add(ref _queued, -frame.Length);
                         if (frame.Length > batch.Length - used)
                         {
                             if (used > 0) { await _stream.WriteAsync(batch, 0, used, ct).ConfigureAwait(false); used = 0; }
@@ -311,6 +316,7 @@ namespace AceEngine.Live
         {
             if (IsClosed) return false;
             if (!RemoteExtended && !allowBeforeExtend) return false;
+            Interlocked.Add(ref _queued, frame.Length);
             _sendQueue.Enqueue(frame);
             _sendSignal.Release();
             return true;

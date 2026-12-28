@@ -35,6 +35,8 @@ namespace AceEngine.Tests.Cast
         /// <summary>On Play the TV fetches the URL. false = it never does (a TV that ignores the URL).</summary>
         public bool FetchStream = true;
         public int SetUriFault;
+        /// <summary>What it takes to answer to Stop: one that has just been switched off does not answer at all.</summary>
+        public volatile int StopMs;
         public bool RequireDlnaHeaders = true;
         public volatile string State = "NO_MEDIA_PRESENT";
         public volatile string Status = "OK";
@@ -88,6 +90,7 @@ namespace AceEngine.Tests.Cast
                     StartPlaying();
                     return Ok(service, "Play", "");
                 case "Stop":
+                    if (StopMs > 0) Thread.Sleep(StopMs);
                     StopPlaying();
                     return Ok(service, "Stop", "");
                 case "Pause":

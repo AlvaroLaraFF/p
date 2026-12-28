@@ -34,12 +34,15 @@ namespace AceEngine.App
 
         public void Start(int intervalSeconds)
         {
-            if (intervalSeconds <= 0) return;
+            if (intervalSeconds <= 0 || _timer != null) return;
             Sample(false);
             _timer = new Timer(_ => { try { UdpLog.Info("stats", Sample(true)); } catch { } }, null, TimeSpan.FromSeconds(intervalSeconds), TimeSpan.FromSeconds(intervalSeconds));
         }
 
-        public void Dispose() { var t = _timer; _timer = null; if (t != null) t.Dispose(); }
+        /// <summary>Until the next Start: in the background nobody reads it, and it wakes the device up.</summary>
+        public void Stop() { var t = _timer; _timer = null; if (t != null) t.Dispose(); }
+
+        public void Dispose() { Stop(); }
 
         public static Dictionary<string, long> ReadKb(string path)
         {

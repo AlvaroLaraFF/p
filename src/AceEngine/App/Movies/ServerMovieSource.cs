@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,17 +19,26 @@ namespace AceEngine.App.Movies
     public sealed class ServerMovieSource : IMovieSource
     {
         public const int MaxBytes = 2 * 1024 * 1024, MaxReleases = 50;
-        private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(15);
+        private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(15), IpTimeout = TimeSpan.FromSeconds(6);
 
         private readonly HttpClient _http;
         private readonly Uri _base;
+        private readonly string _param;
+        private readonly IReadOnlyList<string> _ips;
 
         public string Name { get; private set; }
+        /// <summary>Where it is searched, without the query.</summary>
+        public Uri Address { get; private set; }
 
-        public ServerMovieSource(string address, string name = null, HttpClient http = null)
+        /// <param name="path">Where the server has its search, and param the name of its title: a directory can say others (ServerDirectory).</param>
+        /// <param name="ips">IPs of the server: it is searched in all of them and what they have is put together. null = by its address.</param>
+        public ServerMovieSource(string address, string name = null, HttpClient http = null, string path = "search", string param = "title", IReadOnlyList<string> ips = null)
         {
             if (!TryParseAddress(address, out _base)) throw new ArgumentException("direccion de servidor no valida: " + address);
             Name = string.IsNullOrWhiteSpace(name) ? _base.Authority : name.Trim();
+            Address = new Uri(_base, path);
+            _param = param;
+            _ips = ips ?? new string[0];
             _http = http ?? RemoteHttp.Shared;
         }
 
@@ -47,10 +57,22 @@ namespace AceEngine.App.Movies
 
         public async Task<IReadOnlyList<MovieItem>> SearchAsync(MovieQuery query, int max, CancellationToken ct)
         {
-            var q = "search?title=" + Uri.EscapeDataString(query.Title) + "&limit=" + max.ToString(CultureInfo.InvariantCulture)
+            var q = "?" + _param + "=" + Uri.EscapeDataString(query.Title) + "&limit=" + max.ToString(CultureInfo.InvariantCulture)
                 + Param("year", query.Year) + Param("season", query.Season) + Param("episode", query.Episode);
-            var text = await RemoteHttp.GetTextAsync(_http, new Uri(_base, q), MaxBytes, HttpTimeout, 3, "application/json", ct).ConfigureAwait(false);
-            return Parse(text, max);
+            // with several IPs, one that hangs has to give up before the deadline of the search (8 s), which would lose what the others said
+            var answers = await RemoteHttp.GetFromEachAsync(_http, new Uri(Address, q), _ips, t => Parse(t, max), MaxBytes, _ips.Count > 0 ? IpTimeout : HttpTimeout, 3, "application/json", ct).ConfigureAwait(false);
+            return answers.Count == 1 ? answers[0] : Merge(answers.SelectMany(a => a));
+        }
+
+        /// <summary>The same title in several IPs is one, with the releases of all of them.</summary>
+        private static IReadOnlyList<MovieItem> Merge(IEnumerable<MovieItem> items)
+        {
+            return items.GroupBy(i => MovieText.Key(i.Title) + "|" + i.Year + "|" + i.Season + "|" + i.Episode).Select(g =>
+            {
+                var first = g.First();
+                first.Releases = g.SelectMany(i => i.Releases).GroupBy(r => r.Link + "|" + r.FilePath).Select(r => r.First()).ToList();
+                return first;
+            }).ToList();
         }
 
         /// <summary>The releases already come with the search.</summary>
@@ -99,11 +121,11 @@ namespace AceEngine.App.Movies
         private MovieRelease ParseRelease(Dictionary<string, object> d)
         {
             if (d == null) return null;
-            string link = null;
+            string link = null, name = null;
             var magnet = (MiniJson.GetString(d, "magnet") ?? "").Trim();
             MagnetLink m;
             string error;
-            if (magnet.Length > 0 && magnet.Length <= 8192 && MagnetLink.TryParse(magnet, out m, out error)) link = magnet;
+            if (magnet.Length > 0 && magnet.Length <= 8192 && MagnetLink.TryParse(magnet, out m, out error)) { link = magnet; name = m.DisplayName; }
             if (link == null)
             {
                 Uri u;
@@ -114,11 +136,14 @@ namespace AceEngine.App.Movies
             var file = MiniJson.GetString(d, "file");
             if (string.IsNullOrWhiteSpace(file) || file.Length > 1024) file = null;
             long? size = MiniJson.GetLong(d, "size");
+            var quality = RemoteResultParser.Clean(MiniJson.GetString(d, "quality"), 16);
+            if (quality.Length == 0) quality = MovieText.QualityFromName(file);
+            if (quality.Length == 0) quality = MovieText.QualityFromName(name ?? link);
             return new MovieRelease
             {
                 Link = link, FilePath = file, Container = file == null ? "" : MimeTypes.GetExtension(file).ToLowerInvariant(),
-                Quality = RemoteResultParser.Clean(MiniJson.GetString(d, "quality"), 16), Language = RemoteResultParser.Clean(MiniJson.GetString(d, "language"), 40),
-                SizeBytes = size > 0 ? size : null, Seeds = Int(d, "seeds", 0, int.MaxValue), Source = Name
+                Quality = quality, Language = RemoteResultParser.Clean(MiniJson.GetString(d, "language"), 40),
+                SizeBytes = size > 0 ? size : null, Seeds = Int(d, "seeds", 0, int.MaxValue), Source = Name, Traits = ReleaseTraits.In(file == null ? null : file.Substring(file.LastIndexOf('/') + 1), name)
             };
         }
 

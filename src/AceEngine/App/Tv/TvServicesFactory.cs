@@ -16,10 +16,14 @@ namespace AceEngine.App.Tv
         public EngineService Engine;
         public TsServiceMonitor TsMonitor;
         public NetworkServices Network;
+        public MacedoniaStore Macedonia;
+        internal AppKeys Keys;
         public Action<string> Log;
 
         public void Dispose()
         {
+            if (Keys != null) Keys.Dispose();
+            if (Macedonia != null) Macedonia.Dispose();
             try { if (Services.Checker != null) Services.Checker.Stop(); } catch { }
             try { var d = Services.Checker as IDisposable; if (d != null) d.Dispose(); } catch { }
             try { ChannelHints.Save(); } catch { }
@@ -51,10 +55,13 @@ namespace AceEngine.App.Tv
             var ts = new TsServiceMonitor(settings);
             var network = new NetworkServices(settings, ts, hooks.Multicast);
             rt.TsMonitor = ts; rt.Network = network;
+            var macedonia = MacedoniaStore.FromConfig(cfg, dataDir);
+            var directory = AceEngine.App.Movies.ServerDirectory.FromConfig(cfg);
             var engine = new EngineService(() =>
             {
                 var opt = EngineOptionsFactory.Build(cfg, settings, dataDir);
                 ts.Attach(opt);
+                if (directory != null) opt.IsTrustedWebSeedHost = directory.IsServer;
                 return opt;
             }, host =>
             {
@@ -63,15 +70,22 @@ namespace AceEngine.App.Tv
             });
             rt.Engine = engine;
 
-            var catalog = new CatalogService(cfg, new ListLoader(), dataDir);
+            var catalog = new CatalogService(cfg, new ListLoader(), dataDir) { Others = BuiltInLists.With(cfg.PublicChannels) };
             var recents = new RecentChannelsStore(catalog, dataDir);
-            var providers = new SearchProviderFactory(cfg, settings);
+            var providers = new SearchProviderFactory(cfg, settings) { Directory = directory, Macedonia = macedonia };
             var search = new SearchService(catalog, new IRemoteSearchProvider[] { new DynamicProviders(providers) }, dataDir);
             var checker = new AsyncLiveChecker(new LiveChecker(() => engine.Host));      // Check/Stop do not block the UI thread
 
-            var services = new TvServices
+            TvServices services = null;
+            var movies = AceEngine.App.Movies.MovieService.FromConfig(cfg, directory, macedonia);
+            var keys = rt.Keys = new AppKeys(cfg, dataDir, () => { movies.UseKey(cfg); services.Subtitles = AceEngine.App.Movies.SubtitleService.FromConfig(cfg, movies.GetDetailsAsync); });
+            keys.LoadSaved(); movies.UseKey(cfg);
+            services = new TvServices
             {
                 Config = cfg, Settings = settings, Catalog = catalog, Recents = recents, Checker = checker, Search = search, Network = network,
+                Movies = movies,
+                Subtitles = AceEngine.App.Movies.SubtitleService.FromConfig(cfg, movies.GetDetailsAsync),
+                Watching = new AceEngine.App.Movies.WatchingStore(dataDir),
                 Playback = new PlaybackFactory(engine, hooks.Players, checker as AceEngine.Probe.IPlaybackReporter, hooks.Playback),
                 SaveSettings = () =>
                 {
@@ -83,9 +97,10 @@ namespace AceEngine.App.Tv
                     checker.Stop();
                     if (KeepAlive(hooks)) { log("suspend: the engine stays alive while a channel is being sent to another screen"); return; }
                     network.OnEngineStopping();
-                    engine.Shutdown();
+                    engine.Suspend();
                 },
-                Resume = () => { },
+                Resume = () => { engine.Resume(); keys.Refresh(); },
+                Servers = macedonia,
             };
             // Changing a setting applies to the running engine (upload limit, TSService) and to UPnP
             settings.Changed += () =>
@@ -99,6 +114,24 @@ namespace AceEngine.App.Tv
                 catch (Exception ex) { log("applying settings: " + ex.Message); }
             };
             rt.Services = services;
+            rt.Macedonia = macedonia;
+            keys.Refresh();
+            if (directory != null) directory.EnsureAsync(CancellationToken.None);      // so that the first search does not wait for it
+            if (macedonia != null)
+            {
+                var found = new ServerChannels(dataDir, BuiltInMaps.Channels);
+                catalog.Found = found.Channels;
+                macedonia.After = async ct =>
+                {
+                    catalog.Start();
+                    await Task.WhenAny(catalog.LoadTask, Task.Delay(TimeSpan.FromSeconds(30), ct)).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    var known = catalog.InSpanish;
+                    if (cfg.PublicChannels && known.Count == 0) return;                                        // they have not arrived, and without them hardly any would be recognized: the ones there were stay
+                    if (await found.UpdateAsync(macedonia, known, catalog.Spare, ct).ConfigureAwait(false)) catalog.Found = found.Channels;
+                };
+                Task.Run(() => macedonia.Load()).Observed();                  // it takes a moment, and whoever starts the app is the interface
+            }
             return rt;
         }
 
@@ -121,13 +154,14 @@ namespace AceEngine.App.Tv
             private readonly EngineService _engine; private readonly IPlayerFactory _players; private readonly AceEngine.Probe.IPlaybackReporter _reporter; private readonly PlaybackOptions _options;
             public PlaybackFactory(EngineService engine, IPlayerFactory players, AceEngine.Probe.IPlaybackReporter reporter = null, PlaybackOptions options = null) { _engine = engine; _players = players; _reporter = reporter; _options = options; }
             /// <summary>What the player sees (stream arrives, no sources, live stopped) is told to the channel checker: the channel's card updates without waiting for its cache to expire.</summary>
-            public IPlayback Create() { return new PlaybackSession(_engine.Host, _players, _options, _reporter); }
+            public IPlayback Create() { return new PlaybackSession(() => _engine.Host, _players, _options, _reporter); }
         }
 
         /// <summary>A provider that, on every call, asks SearchProviderFactory which ones are active (the central search is turned on and off in Settings without recreating anything).</summary>
         private sealed class DynamicProviders : IRemoteSearchProvider
         {
             private readonly SearchProviderFactory _factory;
+            private readonly ServerQueue _queue = new ServerQueue();
             public DynamicProviders(SearchProviderFactory factory) { _factory = factory; }
             public string Name { get { return "providers"; } }
 
@@ -136,11 +170,11 @@ namespace AceEngine.App.Tv
 
             private async Task<IReadOnlyList<RemoteResult>> Run(Func<IRemoteSearchProvider, Task<IReadOnlyList<RemoteResult>>> call, CancellationToken ct)
             {
+                if (_factory.Directory != null) await _factory.Directory.EnsureAsync(ct).ConfigureAwait(false);
                 var list = _factory.GetProviders();
                 if (list.Count == 0) return new List<RemoteResult>();
-                var tasks = list.Select(p => Safe(call, p)).ToArray();
-                var all = await Task.WhenAll(tasks).ConfigureAwait(false);
-                return all.SelectMany(x => x).ToList();
+                var all = await _queue.AskAsync(list, p => p.Name, p => Safe(call, p), (p, r) => !(p is HttpSearchProvider) || ((HttpSearchProvider)p).LastError == null, ct).ConfigureAwait(false);
+                return all.Where(x => x != null).SelectMany(x => x).ToList();
             }
 
             private static async Task<IReadOnlyList<RemoteResult>> Safe(Func<IRemoteSearchProvider, Task<IReadOnlyList<RemoteResult>>> call, IRemoteSearchProvider p)

@@ -71,7 +71,7 @@ namespace AceEngine.Resolve
     ///    a clear quorum and a notice is given; otherwise it is rejected.
     /// The file is written atomically and bounded (2000 entries, 1 MiB).
     /// </summary>
-    public sealed class TrustStore
+    public sealed class TrustStore : IDisposable
     {
         public const int MaxEntries = 2000;
         public const int MaxFileBytes = 1024 * 1024;
@@ -79,10 +79,13 @@ namespace AceEngine.Resolve
         private readonly object _gate = new object();
         private readonly Dictionary<string, TrustEntry> _entries = new Dictionary<string, TrustEntry>(StringComparer.Ordinal);
         private readonly Func<long> _now;
+        private readonly DelayedSave _save;                      // null = written at once
 
-        public TrustStore(string path, Func<long> nowUnix = null)
+        /// <param name="saveAfter">How long what changes can wait to be written; zero = nothing.</param>
+        public TrustStore(string path, Func<long> nowUnix = null, TimeSpan saveAfter = default(TimeSpan))
         {
             _path = path;
+            if (saveAfter > TimeSpan.Zero) _save = new DelayedSave(Write, saveAfter);
             _now = nowUnix ?? (() => DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             Load();
         }
@@ -217,9 +220,17 @@ namespace AceEngine.Resolve
         private void SaveLocked()
         {
             if (string.IsNullOrEmpty(_path)) return;
+            if (_save != null) _save.Ask(); else Write();
+        }
+
+        public void Dispose() { if (_save != null) _save.Dispose(); }
+
+        private void Write()
+        {
             try
             {
-                var arr = _entries.Values.Select(e => (object)new Dictionary<string, object>
+                List<object> arr;
+                lock (_gate) arr = _entries.Values.Select(e => (object)new Dictionary<string, object>
                 {
                     { "id", e.ContentId }, { "sum", e.Checksum }, { "ih", e.InfoHash }, { "pk", e.PubKey }, { "name", e.Name }, { "first", e.FirstSeenUnix }, { "last", e.LastSeenUnix }, { "nets", (long)e.Networks }, { "ok", e.Confirmed }
                 }).ToList();

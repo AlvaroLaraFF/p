@@ -81,6 +81,13 @@ namespace AceEngine.Cli
 
             var providers = new List<IRemoteSearchProvider>();
             if (get("--provider") != null) providers.Add(new HttpSearchProvider(new SearchProviderConfig { Name = "cli", Url = get("--provider") }));
+            if (get("--directory") != null)
+            {
+                var directory = new AceEngine.App.Movies.ServerDirectory(new AppConfig { ServerDirectory = get("--directory") });
+                await directory.EnsureAsync(ct);
+                if (directory.Error != null) Console.WriteLine("Directory:  " + directory.Error);
+                foreach (var s in directory.ChannelServers) providers.Add(new HttpSearchProvider(s));
+            }
             if (ace) providers.Add(new AceCentralSearchProvider(null, opt));
             CatalogSnapshot snap = CatalogSnapshot.Empty;
             string m3u = get("--m3u");

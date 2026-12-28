@@ -200,7 +200,7 @@ namespace AceEngine.Streaming
                     client = await _listener.AcceptTcpClientAsync().ConfigureAwait(false);
                 }
                 catch (ObjectDisposedException) { break; }
-                catch (SocketException) { if (_cts.IsCancellationRequested) break; continue; }
+                catch (SocketException) { if (_cts.IsCancellationRequested) break; await Task.Delay(100).ConfigureAwait(false); continue; }       // without descriptors left it fails at once, again and again
                 catch (InvalidOperationException) { break; }
 
                 if (_opt.OnlyAcceptSelf && !IsSelf(client))
@@ -506,7 +506,8 @@ namespace AceEngine.Streaming
             AceLog.Debug(Tag, "VOD " + session.Id + " bytes " + first + "-" + last + "/" + length);
             long remaining = nbytes;
             var buffer = new byte[Math.Max(1024, _opt.BlockSize)];
-            using (var reader = await session.OpenReaderAsync(first, ct).ConfigureAwait(false))
+            var quiet = Asks(req.Query, "quiet") ? session as IQuietReads : null;               // ?quiet=1: whoever only looks does not change what is downloaded
+            using (var reader = quiet != null ? quiet.OpenQuietReader(first) : await session.OpenReaderAsync(first, ct).ConfigureAwait(false))
             {
                 while (remaining > 0)
                 {
@@ -530,6 +531,8 @@ namespace AceEngine.Streaming
         /// <summary>Largest rewind accepted in ?back (one day): an absurd value does not overflow the time calculations.</summary>
         private const long MaxBackMs = 24L * 3600 * 1000;
 
+        private static bool Asks(string query, string what) { return query != null && Array.IndexOf(query.Split('&'), what + "=1") >= 0; }
+
         /// <summary>Extracts ?back=&lt;ms&gt; from the query. Without the parameter, back = null (live). false if malformed (negative, non-numeric or over a day).</summary>
         internal static bool TryParseBack(string query, out TimeSpan? back)
         {
@@ -552,9 +555,10 @@ namespace AceEngine.Streaming
         {
             // HTTP/1.0 does not support chunked: it falls back to close-delimited.
             bool chunked = _opt.LiveTransfer == LiveTransfer.Chunked && !req.Http10;
+            var matroska = session.ContentType == "video/mp2t" && req.Query != null && Array.IndexOf(req.Query.Split('&'), TsToMatroska.Query) >= 0 ? new TsToMatroska() : null;
             var sb = new StringBuilder();
             sb.Append(chunked ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.0 200 OK\r\n");
-            AppendCommon(sb, session.ContentType, false);       // without Accept-Ranges or Content-Length
+            AppendCommon(sb, matroska != null ? TsToMatroska.ContentType : session.ContentType, false);       // without Accept-Ranges or Content-Length
             if (chunked) sb.Append("Transfer-Encoding: chunked\r\n");
             sb.Append("Connection: close\r\n\r\n");
             await WriteStringAsync(stream, sb.ToString(), ct).ConfigureAwait(false);
@@ -583,6 +587,15 @@ namespace AceEngine.Streaming
                 while (true)
                 {
                     int n;
+                    if (aligned && matroska != null)
+                    {
+                        n = await ReadWithStallGuardAsync(reader, session, tmp, 0, tmp.Length, ct).ConfigureAwait(false);
+                        if (n <= 0) break;
+                        var made = matroska.Feed(tmp, 0, n);
+                        await WriteFrameCopyAsync(stream, frame, headroom, made, 0, made.Length, chunked, ct).ConfigureAwait(false);
+                        liveSent += made.Length;
+                        continue;
+                    }
                     if (aligned)
                     {
                         n = await ReadWithStallGuardAsync(reader, session, frame, headroom, blockSize, ct).ConfigureAwait(false);
@@ -609,7 +622,8 @@ namespace AceEngine.Streaming
                     if (p >= 0)
                     {
                         if (p > 0) AceLog.Debug(Tag, "LIVE " + session.Id + ": aligned to TS skipping " + (scanned + p) + " bytes");
-                        await WriteFrameCopyAsync(stream, frame, headroom, alignBuf, p, alignCount - p, chunked, ct).ConfigureAwait(false);
+                        if (matroska != null) matroska.Feed(alignBuf, p, alignCount - p);                    // so few that nothing comes out yet
+                        else await WriteFrameCopyAsync(stream, frame, headroom, alignBuf, p, alignCount - p, chunked, ct).ConfigureAwait(false);
                         aligned = true;
                         continue;
                     }

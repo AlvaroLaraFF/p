@@ -87,6 +87,28 @@ namespace AceEngine.Tests.Timeshift
         }
 
         [Fact]
+        public async Task ALiveChannelLeftPausedStopsDownloadingAndIsOpenedAgainOnResume()
+        {
+            using (var r = await Rig.StartAsync(1 * Mib, o => { o.TimeshiftPauseLimit = TimeSpan.FromSeconds(2); }))
+            {
+                await r.WaitWindowAsync(2);
+                var before = r.Live;
+                r.Pb.Pause();
+                Assert.True(await Until(() => r.Pb.EngineSession == null, 40000), "the session of the engine is closed: " + r.Pb.Status);
+                Assert.True(await Until(() => before.State == AceEngine.Streaming.SessionState.Stopped, 5000), "" + before.State);
+                await Task.Delay(1500);
+                Assert.Equal(PlayPhase.Paused, r.Pb.Status.Phase);                              // on the screen nothing has changed
+                Assert.Equal(0, r.Pb.Status.Retry);
+                Assert.Null(r.Pb.EngineSession);
+
+                r.Pb.Resume();
+                Assert.True(await Until(() => r.Pb.Status.Phase == PlayPhase.Playing && r.Pb.EngineSession != null, 30000), "it plays again: " + r.Pb.Status);
+                Assert.NotSame(before, r.Pb.EngineSession);
+                Assert.Equal(0, r.Pb.Status.Retry);
+            }
+        }
+
+        [Fact]
         public async Task AnyPauseLongerThanTheWindowComesBackToLiveOnResume()
         {
             using (var r = await Rig.StartAsync(3 * Mib / 2))                                   // ~12 s stored: a window of about 6-8 s

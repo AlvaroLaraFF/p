@@ -56,6 +56,26 @@ namespace PUi.Demo
         }
     }
 
+    /// <summary>The list of servers: an update lasts until whoever uses it says how it ends.</summary>
+    public sealed class FakeServerList : AceEngine.App.IServerList
+    {
+        public int Count { get; set; } = 523;
+        public string UpdatedAt { get; set; } = "2026-12-28T09:00:00Z";
+        public string Error { get; set; }
+        public int Updates { get; private set; }
+        public AceEngine.App.IMacedoniaProgress Progress { get; private set; }
+        public CancellationToken Token { get; private set; }
+        public TaskCompletionSource<bool> End { get; private set; }
+
+        public Task<bool> RefreshAsync(AceEngine.App.IMacedoniaProgress progress, CancellationToken ct)
+        {
+            Progress = progress; Token = ct; var end = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ct.Register(() => end.TrySetCanceled());
+            End = end; Updates++;
+            return end.Task;
+        }
+    }
+
     public sealed class FakeRecents : IRecentChannels
     {
         private readonly List<Channel> _items = new List<Channel>();
@@ -139,8 +159,26 @@ namespace PUi.Demo
     }
 
     /// <summary>Playback with a hand-scripted state (there is no engine): the test or the capture sets the PlaybackStatus.</summary>
-    public sealed class ScriptedPlayback : IPlayback
+    /// <summary>The sounds and the subtitles of an invented film; it says a sentence every five seconds.</summary>
+    public sealed class FakeTracks : IFilmTracks
     {
+        public IReadOnlyList<MediaTrack> Sounds { get; set; } = new[] { new MediaTrack { Index = 0, Language = "en", Title = "Original", Channels = 6 }, new MediaTrack { Index = 1, Language = "es", Title = "Castellano", Channels = 6 }, new MediaTrack { Index = 2, Language = "fr", Channels = 2 } };
+        public IReadOnlyList<MediaTrack> Texts { get; set; } = new[] { new MediaTrack { Index = 0, Language = "en", Title = "SDH" }, new MediaTrack { Index = 1, Language = "fr" }, new MediaTrack { Index = 2, Language = "es", Title = "Forzados" }, new MediaTrack { Index = 4, Language = "es" } };
+        public int Sound { get; set; }
+        public int Text { get; set; } = -1;
+        public void SelectSound(int index) { Sound = index; }
+        public void SelectText(int index) { Text = index; }
+        public string TextAt(long ms) { return Text < 0 || ms % 5000 >= 3000 ? null : "Pista " + Text + ", frase " + ms / 5000; }
+    }
+
+    public sealed class ScriptedPlayback : IPlayback, IFilmPlayback
+    {
+        public IFilmTracks Tracks { get; set; }
+        /// <summary>What is heard of the film, if it can be heard.</summary>
+        public Func<long, Func<long, short[], int, bool>, CancellationToken, Task> Ear;
+        public bool CanListen { get { return Ear != null; } }
+        public Task ListenAsync(long fromMs, Func<long, short[], int, bool> heard, CancellationToken ct) { return Ear(fromMs, heard, ct); }
+
         public PlaybackStatus Current = new PlaybackStatus();
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> Calls = new System.Collections.Concurrent.ConcurrentQueue<string>();
         /// <summary>Called, on the calling thread, with every call ("stop", "dispose"...) as it happens: for the tests that check the order against other things.</summary>
@@ -183,6 +221,7 @@ namespace PUi.Demo
         public void Stop() { Record("stop"); }
         public void TogglePause() { Record("toggle"); Push(s => s.Phase = s.Phase == PlayPhase.Paused ? PlayPhase.Playing : PlayPhase.Paused); }
         public Task SeekRelativeAsync(long deltaMs) { Record("seek " + deltaMs); return Task.CompletedTask; }
+        public Task SeekToAsync(long positionMs) { Record("seekto " + positionMs); return Task.CompletedTask; }
         public Task SeekBehindLiveAsync(TimeSpan delta) { Record("seeklive " + (int)delta.TotalSeconds); return Task.CompletedTask; }
         public Task GoLiveAsync() { Record("golive"); return Task.CompletedTask; }
         public void Dispose() { Record("dispose"); }
@@ -205,7 +244,7 @@ namespace PUi.Demo
             playback = new FakePlaybackFactory();
             var s = new TvServices
             {
-                Catalog = catalog, Checker = checker, Recents = recents, Search = new FakeSearch(catalog), Network = new FakeNetwork(), Playback = playback,
+                Catalog = catalog, Checker = checker, Recents = recents, Search = new FakeSearch(catalog), Network = new FakeNetwork(), Playback = playback, Movies = new FakeMovies(), Subtitles = new FakeSubtitles(),
                 Settings = new UserSettings()
             };
             return s;

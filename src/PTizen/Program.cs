@@ -121,6 +121,7 @@ namespace PTizen
         {
             UdpLog.Info("app", "OnPause");
             if (_host != null) _host.Pause();
+            if (_view != null) _view.Pause(true);
             base.OnPause();
         }
 
@@ -128,6 +129,7 @@ namespace PTizen
         {
             UdpLog.Info("app", "OnResume");
             base.OnResume();
+            if (_view != null) _view.Pause(false);
             if (_host != null) _host.Resume();
         }
 

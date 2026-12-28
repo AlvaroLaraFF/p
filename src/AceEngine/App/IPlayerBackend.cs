@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -83,6 +84,49 @@ namespace AceEngine.App
 
         // IDisposable.Dispose: releases everything (decoder, display, sockets, listeners). Idempotent, never throws, may take a short while (the TV allows 5 s). Afterwards PositionMs is -1
         // and no event is raised. Disposing before PrepareAndStartAsync, or while it is running, is allowed.
+    }
+
+    /// <summary>One of the sounds or of the subtitles that a film carries inside.</summary>
+    public sealed class MediaTrack
+    {
+        /// <summary>Its place among those of its kind.</summary>
+        public int Index;
+        /// <summary>Two letters ("es"), or whatever the file says; empty if it says nothing.</summary>
+        public string Language = "";
+        /// <summary>The name that whoever made the file gave it ("Castellano", "Comentarios"), or empty.</summary>
+        public string Title = "";
+        /// <summary>Only for sounds: 2 = stereo, 6 = 5.1; 0 if unknown.</summary>
+        public int Channels;
+    }
+
+    /// <summary>
+    /// Optional extension of IPlayerBackend: a player that can change the sound of a film and gives the texts of its subtitles, for the app to draw them. Everything returns at once and never throws.
+    /// </summary>
+    public interface IFilmTracks
+    {
+        /// <summary>Empty until the player has started and if there are none. The list is a new one whenever it changes.</summary>
+        IReadOnlyList<MediaTrack> Sounds { get; }
+        /// <summary>Only the ones that are text: those that are pictures (discs) cannot be given.</summary>
+        IReadOnlyList<MediaTrack> Texts { get; }
+        /// <summary>The sound that is heard; -1 if unknown.</summary>
+        int Sound { get; }
+        /// <summary>The subtitle whose texts are given; -1 = none.</summary>
+        int Text { get; }
+        void SelectSound(int index);
+        /// <summary>-1 = none.</summary>
+        void SelectText(int index);
+        /// <summary>The text of the chosen subtitle at that instant of the film, or null.</summary>
+        string TextAt(long ms);
+    }
+
+    /// <summary>Optional extension of IPlayerFactory: it can listen to a film ahead of the player, without playing it.</summary>
+    public interface IFilmListener
+    {
+        /// <summary>
+        /// The sound of the film from that instant on, as fast as it can be read: heard(milliseconds, samples of 16 bits at SpeechMeter.Rate, how many). One channel: the one of the voices if there
+        /// is one. The array is reused. Ends at the end of the film, or when heard returns false. A failure is a PlayerFailure.
+        /// </summary>
+        Task ListenAsync(string url, long fromMs, Func<long, short[], int, bool> heard, CancellationToken ct);
     }
 
     public interface IPlayerFactory

@@ -16,7 +16,7 @@ All platforms share the same engine and interface. Android is one apk for all it
 | `src/PUi.Testing` | The windowless desktop platform and the scenario rig shared by the test bench and the interface tests. |
 | `src/PTizen` | The Samsung TV app (`tizen60`, .NET Core 3.0 on the TV). It holds only what is the TV's own: the Elementary window and the Evas GL view where Skia draws, the keys to register (`TizenKeys`), `Tizen.Multimedia.Player`, audio focus and the decoder warmer. |
 | `src/PAndroid` | The Android app (`net10.0-android`, minSdk 25, targetSdk 35; arm64-v8a, armeabi-v7a and x86_64). It holds only what is Android's own: the activity, `AndroidSkiaView` (a TextureView with its own EGL context, drawn on the main thread, over the video SurfaceView), the keys and touch translation (including the Fire TV remotes' and game controllers' key table), audio focus, network info and multicast lock, the device profile (with the Fire TV models Amazon documents), the decoder report, the MP2 software decoder, the players (Media3 / ExoPlayer, with `MediaPlayer` as an alternative) and, on phones and tablets only, "Enviar a la tele" (the Google Cast sender in `GoogleCast/`, the foreground service of a sending in `Cast/`). `src/PAndroid/Pure` has its pure logic (key table, profile, screen and touch arithmetic, decoder gate, MP2 decoder, HDMI and screen policies, Cast models, send policy, notification text and permission rules), which `tests/PAndroid.Tests` links and tests on the PC. It is not part of `P.sln`: it needs .NET 10 with the android workload, the Android SDK and a JDK 17. |
-| `src/PDesktop` | Desktop test bench: it renders any screen to PNG using fake data. |
+| `src/PDesktop` | Desktop test bench: it renders any screen to PNG using fake data. `dotnet run --project src/PDesktop -- --serve` opens the app at http://127.0.0.1:8099/ to use it from the browser as a TV, a phone or a tablet, with nothing simulated: the servers and lists of `~/p-config.json`, the engine, and playback with GStreamer (`GstPlayerBackend`; the sound comes out of the PC). It needs `gstreamer1.0-libav` and `gstreamer1.0-plugins-good`, and `gstreamer1.0-plugins-bad` for the live channels (MPEG-TS). |
 | `src/AceEngine.Cli` | The `ace` command-line tool: play, probe, measure, search and diagnose from a PC. |
 | `src/AceEngine.Sim` | A simulated Ace network for tests. |
 | `tests/` | Engine/app tests, interface tests and the tests of the pure Android logic. |
@@ -25,7 +25,7 @@ All platforms share the same engine and interface. Android is one apk for all it
 
 - `AceEngine` is the bottom layer and depends on nothing.
 - `PUi` and `PUi.Demo` depend on `AceEngine`; `PUi.Testing` (net8.0, never shipped) on `PUi` and `PUi.Demo`.
-- The shells (`PTizen`, `PAndroid`, `PDesktop`) depend on `PUi` and the engine, and on `PUi.Demo` / `PUi.Testing` where they need them. No shell knows another. The only shell sources a test project may link are pure tables: `PTizen/Platform/TizenKeys.cs` and `PAndroid/Pure`.
+- The shells (`PTizen`, `PAndroid`, `PDesktop`) depend on `PUi` and the engine, and on `PUi.Demo` / `PUi.Testing` where they need them. No shell knows another. The only shell sources a test project may link are pure tables, `PTizen/Platform/TizenKeys.cs` and `PAndroid/Pure`, and the player of the PC, `PDesktop/GstPlayerBackend.cs`, which runs the same conformance tests as any other.
 - The engine knows nothing about Skia or any platform. The interface knows nothing about Tizen, ElmSharp or Android: a platform plugs in through `PUi.Platform` (window, input including touch, system keyboard, audio focus, screen, paths, captures) and `AceEngine.App.PlatformHooks` (player, network info, multicast lock, playback tuning, config defaults).
 - The shells do not reference each other. Conditional compilation (`#if`) exists only in `src/PUi/Gfx/SkiaCompat.cs`.
 - The TV ships its own SkiaSharp 1.60: PTizen and the netstandard2.0 build of PUi compile against the 1.60.3 package as a reference only and never package it. SkiaSharp 3.x must not be used while the TV is a target.
@@ -49,9 +49,10 @@ On a phone or a tablet the canvas **is the safe area** (`SafeInsets` are outside
 
 **What each screen is** (the data, the live check, the order of discovery that does not shuffle the rows, peers and quality, the lava lamp and the background are the TV's):
 
-- TV: a phone shows the recents in a row that slides sideways, then the categories in 2 columns; a tablet in portrait 3 across and 3 columns; in landscape 4 and 4 with a rail at the left like the TV's. The sections (TV, Search, Settings) are a floating bar at the bottom on a phone and a tablet in portrait.
+- TV: a phone shows the recents in a row that slides sideways, then the categories in 2 columns; a tablet in portrait 3 across and 3 columns; in landscape 4 and 4 with a rail at the left like the TV's. The sections (TV, Films, Settings) are a floating bar at the bottom on a phone and a tablet in portrait.
 - Category, Explore and results: a header with the back arrow (the TV has none), the title and the sort button; the channel rows go full width and the "looking for more" dot and the hidden count close the list.
-- Search: the field stays at the top (the system keyboard, as before; PUi's own keyboard where there is none), the recent searches slide sideways, Explore in 2, 3 or 4 columns.
+- Films: the rows of the catalogue slide sideways with the finger, each on its own.
+- Search: each section has its own, behind the magnifier of its home (channels in TV, films and series in Films). The field stays at the top (the system keyboard, as before; PUi's own keyboard where there is none), the recent searches slide sideways, Explore in 2, 3 or 4 columns.
 - Settings: groups in rounded panels with switches and round "-" / "+" (one column; two on a tablet in landscape).
 - Player, portrait: the video is a 16:9 area at the top; below it, always there, the channel, live badge, peers and speed, the memory bar (drag it), pause and +-10 s, "Pantalla completa", "Enviar a la tele" (not shown, see below) and more channels of the same list (tap one to open it). Landscape: the video fills the screen and the controls are over it, shown and hidden by a tap (the TV's panel). Loading, buffering, pause and "Sin fuentes por ahora" have their phone and tablet versions.
 - **"Pantalla completa" turns only the video**: the phone stays vertical everywhere else. The button asks the platform for landscape, the screen turns, and the player draws the landscape layout; the arrow, the compress button or Back give the orientation back (a phone asks for portrait, a tablet for "what the device says").
@@ -198,7 +199,7 @@ Look at *Settings > My Fire TV > About* for the model. Amazon documents **every 
 **2a. With the Downloader app, from a URL.**
 
 1. Install **Downloader** (AFTVnews, free) from the Appstore: search "Downloader" on the Fire TV. Open it once and allow file access when it asks.
-2. Make the apk available: `./deploy-android.sh --build-only --embed-config my-lists.json` builds it, checks it and writes `dist/P-<version>-universal-my-lists.apk` (add `--abi armeabi-v7a` for the small Fire TV-only one). An apk installed from a URL gets no pushed configuration, so `--embed-config` packages the file (`{"lists": [...]}`, kept out of the repository) as the apk's own `assets/config.json`; without it the app starts with "No hay listas configuradas". Such an apk carries your lists: **share it by an unlisted link, never from a public page or repository**. A secret GitHub gist does it: it is not listed or searchable, and its raw URL downloads without signing in (a gist takes binaries by `git push`, not from the web page):
+2. Make the apk available: `./deploy-android.sh --build-only --embed-config my-lists.json` builds it, checks it and writes `dist/P-<version>-universal-my-lists.apk` (add `--abi armeabi-v7a` for the small Fire TV-only one). An apk installed from a URL gets no pushed configuration, so `--embed-config` packages the file (`{"lists": [...]}`, kept out of the repository) as the apk's own `assets/config.json`; without it the app has the built-in lists (`BuiltInLists`, in every build) and the public ones. Such an apk carries your lists: **share it by an unlisted link, never from a public page or repository**. A secret GitHub gist does it: it is not listed or searchable, and its raw URL downloads without signing in (a gist takes binaries by `git push`, not from the web page):
 
    ```
    gh gist create README.md --desc "P!"      # secret unless --public; prints https://gist.github.com/<owner>/<id>
@@ -299,8 +300,14 @@ What cannot be checked from the documentation and what to look at on the first r
 |---|---|
 | `lists` | Channel lists, merged into one: `[{"code": "<mylinkspaste code or M3U URL>", "name": "label"}]` |
 | `searchProviders` | Extra search providers: `[{"name": "…", "url": "https://…/search?q={query}"}]` |
-| `movieServers` | Your movie servers, up to 20, all asked at once: `["<ip>:8090", {"name": "home", "url": "http://<host>/api"}]`. See "Movie servers". |
+| `movieServers` | Your movie servers, as many as you want: `["<ip>:8090", {"name": "home", "url": "http://<host>/api"}]`. See "Movie servers". |
+| `serverDirectory` | One address with the list of all your servers, of films and of channels: `"<ip>:8090"`. See "Server directory". |
 | `movieArchive` | `false` = do not search the Internet Archive (on by default). |
+| `tmdbKey` | Optional: **the catalogue needs no key** (see "In the app"). With one of TMDB (`<API_KEY>`), the cards are asked straight to TMDB instead of to the add-ons. Keep it out of the repository; the log never shows it. |
+| `openSubtitlesKey` | Not needed: the subtitles come from a public add-on. Your own OpenSubtitles API key (`<API_KEY>`, free at opensubtitles.com/consumers), used only for what the add-on does not have or when it is down. As private as the other one. |
+| `keysUrl` | An https address with those two keys (`{"tmdbKey": "<API_KEY>", "openSubtitlesKey": "<API_KEY>"}`), which the app reads by itself when it starts. As private as them. |
+| `subtitleLanguages` | Their languages, the preferred one first: `["es", "en"]` (default). |
+| `macedonia`, `publicChannels` | `false` = without the servers that only have a web page; without the public channels in Spanish. Both on by default. |
 | `log` | UDP log: `{"enabled": true, "host": "<pc-ip>", "port": 9999, "level": "info"}`. Off by default. `deploy.sh` turns it on and points it at the PC. |
 | `uploadMaxBytesPerSec`, `uploadSlots` | Upload limits. Users can also change the limit in Settings. |
 | `vodBufferMiB`, `liveBufferMiB`, `liveTimeshiftMiB` | Engine memory budgets. On Android the defaults depend on the device's memory (smaller on a 1 GB stick). |
@@ -308,12 +315,55 @@ What cannot be checked from the documentation and what to look at on the first r
 
 Users change the rest in the app's Settings screen.
 
+**Keys of the films.** `tmdbKey` and `openSubtitlesKey` belong to the app, not to each device: they are requested once, and **whoever installs it has nothing to do**. The app downloads them from `keysUrl` when it starts, and again when it is opened after 12 hours, keeps them and uses them without restarting; without network it goes on with the last ones. So a key is changed in one file and the installed apps pick it up. It takes only the two keys from there, nothing else of the configuration.
+
+Whoever distributes the app prepares it with a single command, which opens the pages, checks what is pasted, saves it in `~/p-config.json` (only for its owner, outside the repository), helps to put the keys in a secret gist and takes everything into the app. Run again, it only asks for what is missing or no longer valid:
+
+```
+python3 tools/setup_keys.py --android        # builds the apk with the configuration inside
+python3 tools/setup_keys.py --tv <tv-ip>     # installs on the TV with it
+```
+
+Whoever has the apk can take the keys out of it: share it only with people you trust, and if they leak, request others and use `--replace`. Do not put anything else in that gist: a secret gist is not listed, but anybody with its address can read it.
+
+## Channels of the web (IPTV)
+
+Besides `lists` and the built-in ones (`BuiltInLists`), the app loads two public collections of channels that broadcast openly (`PublicLists`; `"publicChannels": false` turns them off):
+
+- [TDTChannels](https://github.com/LaQuay/TDTChannels): the ones of Spain, with those of each region in a category of its own. Its channels of other countries are left out when the name says they are in another language;
+- [iptv-org](https://github.com/iptv-org/iptv): the ones in Spanish of the whole world, those of Spain first.
+
+They come sorted into the same categories, without the ones that say they are blocked outside another country or need special headers. A channel that both have is shown once, with the address of TDTChannels (`PublicLists.Join`): of 69 in common, 53 had the same address, and of the other 16 it worked in 14 and the one of iptv-org in 11. The other address is kept for when the first one stops sending (see the next paragraph). On 2026-12-28 they were 2425 channels. Settings > Language is "Español" unless it is changed.
+
+**The ones of the servers** (`ServerChannels`, `ListFinder`). The IPTV servers that the app finds by itself (`macedonia`) also fill the categories, after the ones above. What the visits give is servers, not channels, and they have no search that returns channels: they are web pages. So the app reads the front page of each one, four searches if it has a search form, and up to 24 pages in two steps, and downloads up to 40 of the M3U lists they link to. Of those lists:
+
+- a channel is in Spanish if the list says so (language, country or group), if its name has a mark such as `(ES)`, or if it is called like one of the collections above; the last ones also take its category;
+- only the ones that are really sending are kept (100 KB in 15 s, two tries, 6 at once), one of each name, without the ones whose address carries somebody's user and password;
+- one that the collections already have is only used when their address is not sending, and then it takes its place. The spare addresses of the collections are tried before.
+
+Checking 24 at once took the same time as 6 and found 65 % of a sample of 60 sending instead of 82 %.
+
+The app comes with the ones found when its list was made (`Maps/canales.map`). They are looked for again when the servers are updated from Settings, and then the result is kept in `server-channels.json`. The servers without a search form are kept in the list for this (`"v": 2` in `macedonia-cache.json`; an older one is not used), but the magnifier does not ask them.
+
+On 2026-12-28, of 110 servers 84 had prices in their pages and only 3 linked to lists that could be read, with 9423 different addresses: 981 looked Spanish, two thirds of a sample of them answered, and most were channels that iptv-org already has. 89 were left, 10 of them instead of one that was not sending. It took 238 s on a PC. Asking like VLC and waiting 15 s gave the same as the app (1 difference in 300). Of 1500 sites taken at random among the 55989 of the public lists that are not visited because of their name, 3 were of IPTV.
+
+**Playing them** (`HlsSession`, `TsJoiner`). They come as HLS: a list that changes all the time, of pieces of a few seconds. Not every player opens it (Android's only has the basic module, and many PCs lack that part of GStreamer), so the engine joins the pieces and gives the player one stream, as with any other live channel:
+
+- the best quality up to 1080p that arrives in less than 70 % of what it lasts;
+- the sound inside when it comes in a list of its own (La 2, Pluto TV), in Spanish if there are several;
+- the times one after another through the advertisements, which start counting again;
+- the ones encrypted with AES-128, with the key their own list gives.
+
+What is not MPEG-TS (fMP4) is left to the player. Of 161 channels taken at random on 2026-12-28, 110 were seen, 45 did not answer and 6 come in something else.
+
+**On a PC without `tsdemux`** (Ubuntu has it in `gstreamer1.0-plugins-bad`, which is not installed by default) the player asks the local server for the stream with `?as=matroska`: `TsToMatroska` changes the wrapping, not the picture or the sound. It works for any live stream of the engine; it has only been tried with these channels.
+
 ## Movie servers
 
 The film search (`AceEngine.App.Movies`) asks several sources at once and merges the answers: the same title and year is one entry, with the versions of all of them. Each source has 8 s, so one that is down or slow only loses its own results. There are two kinds:
 
 - **Internet Archive** (`ArchiveMovieSource`): films with a torrent and a declared public domain or Creative Commons licence. The licence is written by whoever uploads the film; nobody checks it.
-- **Your servers** (`ServerMovieSource`): to change or add one, only its address in `movieServers` changes. They answer this request:
+- **Your servers** (`ServerMovieSource`): to change or add one, only its address in `movieServers` changes (`python3 tools/add_server.py <name> <host:port>` writes it in `~/p-config.json`). They answer this request:
 
 ```
 GET {address}/search?title=sintel&limit=40[&year=2010][&season=1][&episode=2]
@@ -322,7 +372,9 @@ GET {address}/search?title=sintel&limit=40[&year=2010][&season=1][&episode=2]
               "releases": [{"magnet": "magnet:?xt=urn:btih:...", "file": "Sintel.mkv", "quality": "1080p", "size": 282690045}]}]}
 ```
 
-`title` and one link per release are required: `magnet`, or `torrent` with the URL of a .torrent (it can be relative to the server). `file` is the path of the video inside the torrent (without it the first video is played); `year`, `season`, `episode`, `description`, `quality`, `language`, `size` (bytes) and `seeds` are optional.
+`title` and one link per release are required: `magnet`, or `torrent` with the URL of a .torrent (it can be relative to the server). `file` is the path of the video inside the torrent (without it, the first video that is not a sample beside the largest one is played; a torrent whose video is compressed, or without any, is an error); `year`, `season`, `episode`, `description`, `quality`, `language`, `size` (bytes) and `seeds` are optional. Without `quality` it is read from the name of the file ("1080p", "1920x1080", "4K").
+
+When a film is opened, the app asks the trackers of its magnets how many seeds each version has now (3 s at most); if none answers, the number of the server stays. The versions are sorted by quality and, within each one, by seeds; those without any go last.
 
 `tools/movie_server.py` is a working server that reads a JSON file (`tools/movies.sample.json`), without authentication: for the home network, not for the Internet. To add another kind of source, implement `IMovieSource`.
 
@@ -332,9 +384,130 @@ dotnet run --project src/AceEngine.Cli -- movie sintel --server 127.0.0.1:8090  
 dotnet run --project src/AceEngine.Cli -- movie sintel --server 127.0.0.1:8090 --play     # plays the best version: open the URL it prints
 ```
 
-The app's interface does not have this search yet: only the engine and the command line.
+### Servers with only a web page (`macedonia`)
+
+`MacedoniaMovieSource` searches in servers that only have a web page or a JSON of their own, with a recipe for each (address and name of the parameter). The app comes with the recipes of all of them (`src/AceEngine/Maps`) and can find them again by itself: there is no other service to run and no address to configure. `"macedonia": false` turns it off.
+
+- **Results**: the links whose text has all the words that were searched, and the magnets and .torrent files with such a name. Those of the filters and pages of the search itself (the words are in their query) are not. Year and quality come from the text, or from the address if the text does not have them.
+- **Versions**: the page of each result is opened when the film is chosen (up to 6 redirects), and each magnet gives its own quality. If the title of the page has another year, it is another film with the same name and it is left out.
+- **Which film it is**: the servers are asked for its Spanish and original names and then for the ones it has in Latin American Spanish, Brazilian Portuguese and English; the title has to be one of them, or two together, without the language marks at the end ("Legendado", "Dual Áudio"), with a year at most one apart.
+- **An episode** is asked for in three ways, "Title S01E02", "Title S01" and only the title, because many sites only answer to the last one. What counts is the episode, a season or a range of episodes with it inside, and the page of the series if its links say which one each is. `EpisodeMark` reads the names: `S01E02`, `1x02`, `Temporada 1 [Cap.102]`, `1ª Temporada`, `Season 1 Episode 2`, `S01-S03`, `S01E01-E08`.
+- **The file of the episode** in the torrent of a season is chosen by its name (with its number, that of its folder, or the number alone). If it is not known which one it is, it is an error ("no trae el episodio 1x02") and nothing is played.
+- **Without waiting for the slowest one**: `FindReleasesAsync` gives what there is each time a server answers, and the card shows it and goes on searching.
+- **How long a server is waited for**: 20 s, as the others are already on the screen (8 s in the searches that show everything at once). Of the questions to a server, the last ones have 3 s more than the first one answered. The list brings the address of each server and the app connects to it without asking the DNS (`KnownHosts`, `KnownHostsHandler`; not on the TV, whose .NET cannot); if it does not answer, the DNS is asked. Measured on a network that loses a third of the DNS questions when there are many in a row (the system takes 5 s to repeat each one): 373 servers in 24 s, before 82 s and 216 of them not asked.
+- **How many at once**: 40 servers, and the pages of the results of 24 of them. No new ones are started after 60 s.
+- **The list comes with the app**: `Maps/servidores.map` (the servers) and `Maps/canales.map` (the channels of the IPTV ones) are compiled into the engine, so everything is there from the first moment and no site is visited. The app never makes the list on its own; if it has been made again on the device, the newer of the two is used.
+- **Making it again** (`App/Crawl`, `MacedoniaStore.RefreshAsync`): Settings, Servidores, Actualizar. It visits the home page of each of the 5,434 sites it knows (`SiteSources`), and keeps the ones that have a search form or an API, with their recipe. It has a screen of its own (`ServersScreen`) with nothing else to do in it: leaving it (Back twice, or the app going to the background) stops it, the list that there was stays, and within a day it goes on where it was left. `macedoniaAtOnce` says how many sites at once: by the cores on a PC (300 at most), 8 on a phone or TV.
+- **To put a new list in the app**: make it in `pdesk --serve` and run `python3 tools/extract_maps.py`, which takes it from this PC to `Maps`.
+- **The DNS of a home** does not stand thousands of questions in a row: the rest of the house is left waiting. `HostLookup` leaves 20 ms between them and shares them out among the servers of the network. Measured on a PC: with no pause a page took up to 30 s to be found meanwhile; with it, 149 questions, none failed, half of them under 9 ms and the worst 5 s. The whole list takes 252 s: 373 servers of torrent and 55 of IPTV, the same as with the separate service it had before. In the Android emulator (four cores), 100 at once took three of them and 600 MB, and the system closed the app for not answering; 25, still three cores; 8, one and a half and 260 MB, at 7 % of the sites a minute (about 14 minutes for all).
+- A server without magnets or .torrent files (only a player of its own) gives no versions.
+
+### Finding out why something is not found (PC)
+
+`pdesk --serve` writes `~/.local/share/pdesk/pdesk.log` (the time before, `.old`; 4 MB at most). Of each search: what each server has (`S01`, `S02`… in the order of the list), what was left out and why, and the versions there are; of each film, when it starts and why it stops. Addresses, names of servers, hashes and quoted texts are covered before they are written (`DiagnosticLog`).
+
+### Connecting to a swarm
+
+Of each seven addresses of a swarm about one answers. The attempts (80 at once, 4 s each) do not take the place of the connected ones (40), and the ones never tried go first. Measured with two free films, without web seeds: ready to start in 2 and 3 s, before between 4 and 12. Peers that only accept encrypted connections (MSE) are lost: the engine does not speak it, nor uTP.
+
+### How long a film is waited for
+
+A swarm can go minutes without sending anything, so a film is not given up as soon as a channel (`PlaybackOptions`, all the `Vod…`): 2 min to open it, 90 s without a single byte while it loads (5 min if some peer is connected: opening it again loses them all), 3 min stopped while it plays, and three more attempts from where it was. On the PC the engine keeps up to 192 MiB and GStreamer 20 s more; it starts with 5 s of them and only stops when there is nothing left (measured: with the server silent for 90 s, it plays 28 s more, waits, and goes on when the data comes back). While a film loads, behind its title there is its own picture out of focus; the lava lamp is for the channels.
+
+### Server directory
+
+With `serverDirectory` the app reads the list of servers from one address, so adding, moving or removing one changes that list and not the apps. It asks for it when it starts and at most every 10 minutes when searching; if the directory is down, it goes on with the last one.
+
+```
+GET {address}/v1/list?category=torrent,iptv&entry_point=search
+
+{"updated_at": "2026-12-26T14:07:38Z", "total": 1, "domains": [
+  {"domain": "films.example:8090", "ip": ["<ip-1>", "<ip-2>"], "status": "alive", "seen_at": null, "categories": ["torrent"], "platform": "p",
+   "entry_points": [{"type": "search", "method": "GET", "path": "/search", "params": ["title"], "query_param": "title"}], "proxy": null}]}
+```
+
+The app composes each search with `domain` + `path` + `?query_param=` and what the user types, and sends it to **all the servers of the list and, in each one, to all its IPs** (`ip`, up to 8, with the port of `domain` and its name in the `Host` header). It puts together what they answer, without repeats, so the films can be spread over the IPs or be the same in all of them; an IP that is down only loses its own. Without `ip` it goes to the name, and over https too, because the certificate is for the name. `categories` says what the server has, with one row for each kind:
+
+| Category | It is searched in | What the server answers |
+|---|---|---|
+| `torrent` | Films | The same as a movie server (above) |
+| `iptv` | Channels | `{"results": [{"name": "…", "url": "http://<host>/live.m3u8"}]}` or an M3U list |
+
+There is no limit of servers. They are asked 20 at a time, and when one finishes the next one starts; the ones that have been answering, and faster, go first (it is remembered while the app is open). After 20 s no more are started, and the search ends with what there is.
+
+Only the rows with `"platform": "p"` and `status` `alive` are used: it is how a server says that it speaks this protocol, and nothing is sent to the others. `seen_at`, `params` and `proxy` are not needed by the app. `domain` is http unless it starts with `https://`.
+
+`tools/movie_server.py` is also a directory: of itself, or of the rows of a JSON file with `--servers`.
+
+```
+dotnet run --project src/AceEngine.Cli -- movie sintel --directory 127.0.0.1:8090         # films
+dotnet run --project src/AceEngine.Cli -- search bunny --directory 127.0.0.1:8090         # channels
+```
+
+### Which version goes first
+
+`MovieText.Sort` puts first the ones in the original language of the title, then the ones in Spanish and then the rest; within each, the ones with most seeds, and those with fewer than 5 at the end. The original language comes from its card. A version that says no language is taken as original.
+
+### In the app
+
+**Go on watching** (`WatchingStore`, `watching.json`): the first row of the catalogue, with the last 20 titles left halfway. It opens the player where it was, with the same version. Less than a minute does not count, and from 95 % on it is finished: a series goes on to the next episode.
+
+**The sound decides the subtitles** (`UserSettings.SubtitleFor`, `subtitleFor` in `settings.json`): what is chosen while a sound in a language is playing is remembered for that language. At first, Spanish goes without subtitles and any other language with the Spanish ones.
+
+The Films section opens on the **catalogue** (`CatalogScreen`), in rows: the most visited of the week, popular films and series, the releases of the last month, one row for each platform (Netflix, Prime Video, Disney+, HBO Max, Apple TV, Movistar Plus+, SkyShowtime, Filmin, RTVE Play, FlixOlé), films in Spanish, the genres and the free films of the Internet Archive. A row is asked for when it is about to be seen, and the next page when its end is near. It does not say what can be played: the servers are asked when the card of a title opens, under its Spanish and its English name, and the card shows the versions found and who has them (or that nobody does). A series shows its seasons and the episodes already broadcast, and each episode has its own card.
+
+It needs **no key and no account** (`AddonCards`): the cards come from public add-ons of Stremio, which publish their catalogues over an open protocol. Only catalogues and cards are asked for, never streams.
+
+| Add-on | What for | If it does not answer |
+|---|---|---|
+| [The Movie Database Addon](https://github.com/mrcanelas/tmdb-addon) | All of TMDB in Spanish: search, trending, genres, cards and episodes | Three public copies of it, one after another (the next one is asked after 3 s), and then Cinemeta |
+| [TMDB Streaming ES](https://stremio-addons.net/addons/tmdb-streaming-es) | What each platform has in Spain (**JustWatch**'s data) | The previous one for Netflix, Disney+, HBO Max, Apple TV and SkyShowtime; the other rows wait and try again |
+| Cinemeta, Stremio's own | The English name of each title | The servers are asked only for the Spanish one |
+
+They are run by volunteers, without any guarantee: what is asked is remembered for 3 hours so as not to abuse them, and they see what is searched for. The addresses are at the top of `AddonCards.cs`. The pictures are only downloaded from TMDB and from Cinemeta, whatever an add-on says. This product uses TMDB data but is not endorsed or certified by TMDB.
+
+The magnifier of the catalogue finds **any film or series that exists**, whether some server has it or not, and after them what only the servers know. The card has the versions, best first, and the player the film's own timeline (left and right move 10 s, and more the longer they are repeated; it returns to the card at the end). "título 1x02" or "título S01E02" asks for an episode.
+
+**What a version says of itself** (`ReleaseTraits`): how it was recorded (WEB-DL, BluRay, recorded in a cinema…), codec, HDR, sound, languages and subtitles, read from its name or its page. It is what its author wrote: the tracks the file really has are only known when it opens. Languages are only looked for after the title.
+
+**Is it really that episode** (`TorrentPeek`, `EpisodeFit`): the .torrent of each version is read before it is offered, without asking anybody of its swarm. If the episode is not inside, it is left out; if it is, its size is the one of its file. A magnet has none of that until its swarm is joined: of those only what the name says is known. What answers with a page instead of a torrent is left out too, and the log counts both.
+
+**Audio and subtitles** ("Audio y subtítulos" in the player). First the ones that come in the file, in the languages of `subtitleLanguages` and those that do not say theirs; the others are under "Otros idiomas". What is chosen is chosen again if the player has to be reopened. Subtitles made of pictures (PGS, VobSub) are not listed: the app draws the texts itself. The menu only has options and what went wrong; how a subtitle was put in its place is not told. It is `IFilmTracks`, which the players of the PC, Android (ExoPlayer; not `"player": "mediaplayer"`) and the TV have; without it the button is "Subtítulos". On Android the sounds the device cannot play are not listed either. **On the TV it has only been compiled**: whether the set gives the texts of the subtitles inside has to be seen on it (log lines `player`: `… sounds, … subtitles`).
+
+**Downloaded subtitles** come from OpenSubtitles through the public add-on of Stremio (`AddonSubtitles`), with **no key, no account and no daily quota known**. It is told the IMDb number of the title, the episode and the fingerprint of the video file, not its name, and nothing is downloaded from outside its domain. A title without a card has no number, so it has none of these. The ones made for that very file go first. With `openSubtitlesKey`, the API of OpenSubtitles is asked when the add-on has nothing or does not answer. The others are put in their place by themselves, in this order:
+
+1. If there is one for the file, in any language: both have people starting to talk at the same instants, so their times give the shift and the speed (24, 25 or 23.976 frames per second).
+2. By **the voices of the film** (`SpeechSync`; on the PC and on Android, whose players can listen ahead, `IFilmListener`; not on the TV). On Android it is `FilmEar`: `MediaExtractor` and `MediaCodec`, on a low priority thread, reading through our own requests and keeping the last 1.5 MB, because the system reads in tiny steps back and forth. A sound without a decoder in the device (often AC-3 or DTS on a phone) cannot be listened to. The sound is heard ahead of the picture, much faster than it plays, from what is on screen. `SpeechMeter` says every 20 ms how much it sounds like somebody talking (a spectrum that changes, with a tone) and `SpeechAligner` moves the subtitle until its sentences fall there. It is not only the first word, because any noise passes for one; and the credits, the advertising and the notes for the deaf do not count. It moves up to 90 s each way. It listens again when what is on screen is more than 10 min away. On the Android emulator (API 34), Tears of Steel with its own subtitles in Spanish gives 0 ms, and with them moved 7 s, -7000 ms: 200 s of film heard in 21 s from the PC and in 32 to 43 s from the web.
+3. **By hand**: "Retraso" moves the texts in steps of 0.25 s while it plays (1 s if pressed very quickly), also those of the file. Whoever corrects it by hand has the last word: the automatic one stops.
+
+Measured with the voices of three open films (Sintel, Tears of Steel, Cosmos Laundromat): of 450 subtitles moved at random, 400 go to their place, none to a wrong one and 50 are left as they were, half of them clear after hearing 200 s of film. Of 450 of another film, 1 is accepted. With only one try and a smaller margin 28 % were, because it is tried every 20 s and chance has many opportunities. While they were being watched it took between 9 and 66 s, depending on how fast the film downloads, and the picture did not stop. They are left within 0.6 s: people read the official ones of Sintel about 0.4 s after the voice, and that difference is corrected too.
+
+With the API and without an account, OpenSubtitles allows about 5 downloads a day per address, and the first way of synchronizing takes two the first time.
+
+**Reading a film without being the player.** Whoever only looks (the fingerprint, the one that listens) opens the local address with `?quiet=1`, or `IQuietReads` inside the engine: it does not move the download window, and it waits when it reaches what has not come yet. `VodSession` did not declare it, so the fingerprint, which reads the end of the file, took the window there while the film was starting. With `vodBufferMiB` of 128 or more, the first and last 8 MiB stay in memory (`KeepEndsBytes`): the index of the file is there, and without it nobody can open it halfway through.
+
+**The sound of the PC** goes out with `alsasink provide-clock=false`. With the clock of the sound card, half of the seeks to something already downloaded left the picture still: after emptying the sound PulseAudio gave an absurd time, and the clock of GStreamer never goes back. Measured afterwards: 80 seeks with texts and none stopped.
 
 **Web seeds** (BEP 19): the engine also downloads from the HTTP servers listed by the torrent (`url-list`) or the magnet (`ws`), so a film without peers can be played. They complement the peers: while these are fast enough, the web seeds only fetch what is needed next. An address on the local network is only accepted if it is the host of one of `movieServers`.
+
+## What runs in the background
+
+What is alive, and when it stops. The tests are in `BackgroundTests`, `RestPaceTests`, `LifecycleTests` and `TimeshiftPlaybackTests`.
+
+| What | When it stops |
+|---|---|
+| The engine (P2P, DHT, local server) | On leaving the app, unless something is being sent to another screen. It is closed on another thread and `EngineService.Host` throws until `Resume`: before, a search that was still going started another engine that nobody stopped. |
+| The channel checker | On leaving the list or the app. With the list open and nobody touching anything it slows down after 30 s, and after 20 minutes it stops until the next touch (`ProbeOptions.IdleStopAfter`). |
+| A live channel left paused | A minute after the pause is longer than what is kept (`PlaybackOptions.TimeshiftPauseLimit`): the session is closed, and opened again on resume. |
+| What a category or a search asks the servers for | On leaving the app; it is asked for again on the way back if it had not answered. |
+| Posters | A download is cancelled when its poster has gone 30 frames without being drawn. |
+| The search for Chromecasts, the `[stats]` lines, the drawing callback (Android, Tizen) | On leaving the app. |
+| The preview in the browser (`pdesk --serve`) | Nothing is drawn if no page has asked for a picture in 5 s. 15 s after the page is closed, or after 10 minutes without looking with nothing playing, the app is paused as on a telephone. |
+
+Looking for channels in the web pages of 110 servers, measured on a PC with 16 cores: from 465 to 170 MB of memory at the peak, and from 53 to 39 s of processor in the first 46 s. The pages were all kept until the end; now only their links are.
+The connections are reused, four per server at most. What is written often (the cache of descriptors and the trust in their sources) is written once every 10 s at most (`DelayedSave`), and on closing.
+
+What has been measured is the PC. On Android and Tizen it is only what the code says: it has not been measured on a device.
 
 ## Logs
 

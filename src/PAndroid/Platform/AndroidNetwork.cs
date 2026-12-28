@@ -67,6 +67,20 @@ namespace PAndroid
             return res;
         }
 
+        /// <summary>The DNS servers of the network in use, a VPN included. Empty if there is none or it does not say.</summary>
+        public IReadOnlyList<IPAddress> DnsServers()
+        {
+            var res = new List<IPAddress>();
+            try
+            {
+                var network = _cm == null ? null : _cm.ActiveNetwork;
+                var lp = network == null ? null : _cm.GetLinkProperties(network);
+                if (lp != null && lp.DnsServers != null) foreach (var a in lp.DnsServers) { var b = a.GetAddress(); if (b != null && !a.IsLinkLocalAddress) res.Add(new IPAddress(b)); }
+            }
+            catch (Exception ex) { UdpLog.Warn(Tag, "DnsServers: " + ex.Message); }
+            return res;
+        }
+
         private static IPAddress ToIPv4(Java.Net.InetAddress a)
         {
             if (!(a is Java.Net.Inet4Address)) return null;

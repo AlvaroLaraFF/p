@@ -41,10 +41,8 @@ namespace AceEngine.P2P
         private void ConnectMoreLocked(long now, List<PeerConnection> toStart)
         {
             if (_disposed) return;
-            int slots = _opt.MaxPeers - _all.Count;
-            int pendingRoom = _opt.MaxPendingConnects - _connecting;
-            int n = Math.Min(slots, pendingRoom);
-            if (n <= 0) return;
+            int n = _opt.MaxPendingConnects - _connecting;
+            if (_peers.Count >= _opt.MaxPeers || n <= 0) return;
             var eligible = new List<Candidate>();
             foreach (var c in _cands.Values)
             {
@@ -53,7 +51,7 @@ namespace AceEngine.P2P
             }
             if (eligible.Count == 0) return;
             Rng.Shuffle(eligible);
-            foreach (var c in eligible.Take(n))
+            foreach (var c in eligible.OrderBy(c => c.Failures).Take(n))                 // the ones never tried, before the ones that did not answer
             {
                 c.InUse = true;
                 var peer = new PeerConnection(c.EndPoint, false);
@@ -79,7 +77,7 @@ namespace AceEngine.P2P
             PeerConnection peer;
             lock (_sync)
             {
-                if (_disposed || _all.Count >= _opt.MaxPeers) return false;
+                if (_disposed || _peers.Count >= _opt.MaxPeers || _all.Count >= _opt.MaxPeers + _opt.MaxPendingConnects) return false;
                 var ep = (IPEndPoint)tcp.Client.RemoteEndPoint;
                 if (_banned.Contains(ep.Address.ToString())) return false;
                 peer = new PeerConnection(ep, true);

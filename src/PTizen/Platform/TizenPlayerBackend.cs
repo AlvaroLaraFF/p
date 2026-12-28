@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using AceEngine.App;
+using AceEngine.App.Movies;
 using ElmSharp;
 using Tizen.Multimedia;
 
@@ -18,7 +20,7 @@ namespace PTizen.Platform
     }
 
     /// <summary>The TV's player: Tizen.Multimedia.Player with Display(Window). All calls to the player go through the main thread.</summary>
-    internal sealed class TizenPlayerBackend : IPlayerBackend
+    internal sealed class TizenPlayerBackend : IPlayerBackend, IFilmTracks
     {
         private const string Tag = "player";
         private readonly Window _window;
@@ -42,6 +44,63 @@ namespace PTizen.Platform
 
         private long _lastPos = -1;
 
+        // ---------------------------------------------------------------- the sounds and the subtitles inside
+        private IReadOnlyList<MediaTrack> _sounds = new MediaTrack[0], _texts = new MediaTrack[0];
+        private volatile int _sound = -1, _text = -1;
+        private volatile GrowingSubtitle _said = new GrowingSubtitle();
+
+        public IReadOnlyList<MediaTrack> Sounds { get { return _sounds; } }
+        public IReadOnlyList<MediaTrack> Texts { get { return _texts; } }
+        public int Sound { get { return _sound; } }
+        public int Text { get { return _text; } }
+        public string TextAt(long ms) { return _text < 0 ? null : _said.At(ms); }
+
+        public void SelectSound(int index)
+        {
+            if (index == _sound) return;
+            _sound = index;
+            Select(p => p.AudioTrackInfo, index, "sound");
+        }
+
+        /// <summary>The app draws the texts: without one, the player goes on giving those of the last and they are not looked at.</summary>
+        public void SelectText(int index)
+        {
+            if (index == _text) return;
+            _text = index; _said = new GrowingSubtitle();
+            if (index >= 0) Select(p => p.SubtitleTrackInfo, index, "subtitle");
+        }
+
+        private void Select(Func<Player, PlayerTrackInfo> kind, int index, string what)
+        {
+            var p = _player;
+            if (p == null) return;
+            Ui.Post(() =>
+            {
+                try { kind(p).Selected = index; UdpLog.Info(Tag, what + " " + index + " selected"); }
+                catch (Exception ex) { UdpLog.Warn(Tag, what + " " + index + " cannot be selected: " + ex.GetType().Name + " " + ex.Message); }
+            });
+        }
+
+        /// <summary>On the main thread, with the player prepared. A film without a kind of track throws on some sets: it has none.</summary>
+        private static IReadOnlyList<MediaTrack> Tracks(PlayerTrackInfo info, string what)
+        {
+            var res = new List<MediaTrack>();
+            try { for (int i = 0, n = info.GetCount(); i < n; i++) res.Add(new MediaTrack { Index = i, Language = Languages.Short(info.GetLanguageCode(i)) }); }
+            catch (Exception ex) { UdpLog.Info(Tag, what + " tracks: " + ex.GetType().Name + " " + ex.Message); }
+            return res;
+        }
+
+        private void OnText(Player p, string text, long lastsMs)
+        {
+            var said = _said;
+            Ui.Post(() =>
+            {
+                if (_text < 0 || _disposed || string.IsNullOrEmpty(text)) return;
+                try { long at = p.GetPlayPosition(); said.Add(at, at + Math.Max(lastsMs, 500), text, true); }
+                catch (Exception ex) { UdpLog.Warn(Tag, "subtitle: " + ex.Message); }
+            });
+        }
+
         public long PositionMs
         {
             get
@@ -61,10 +120,13 @@ namespace PTizen.Platform
         public long DurationMs { get { return _duration; } }
         public string StreamInfo { get { return _info; } }
 
+        private volatile bool _handed;                               // the warmer has given its decoder up for this player
+
         public async Task PrepareAndStartAsync(string url, bool isLive, CancellationToken ct)
         {
             var sw = Stopwatch.StartNew();
             // Releases the warmer's decoder BEFORE creating the real Player and switching the window to transparent (a single decoder).
+            _handed = true;
             if (_platform != null) await Ui.Run(() => _platform.StopWarmerForHandoff()).ConfigureAwait(false);
             UdpLog.Info("audio", "transition to the player: focus before creating the Player = " + Audio());
             // Order: the window turns transparent BEFORE creating the Player and assigning it the display (the interface keeps showing the loading lamp, made of opaque pixels, until the first
@@ -104,6 +166,7 @@ namespace PTizen.Platform
                     if (e.Percent % 25 == 0 || e.Percent >= 100) UdpLog.Info(Tag, "buffering " + e.Percent + "%");
                     var h = Buffering; if (h != null) h(e.Percent);
                 };
+                if (!isLive) p.SubtitleUpdated += (s, e) => OnText(p, e.Text, e.Duration);
                 p.PlaybackCompleted += (s, e) => { UdpLog.Info(Tag, "PlaybackCompleted"); var h = Completed; if (h != null) h(); };
                 p.PlaybackInterrupted += (s, e) =>
                 {
@@ -146,6 +209,12 @@ namespace PTizen.Platform
                 }
                 catch (Exception ex) { _info = "streaminfo: " + ex.Message; }
                 try { _duration = isLive ? -1 : player.StreamInfo.GetDuration(); } catch { _duration = -1; }
+                if (!isLive)
+                {
+                    _sounds = Tracks(player.AudioTrackInfo, "sound"); _texts = Tracks(player.SubtitleTrackInfo, "subtitle");
+                    try { if (_sounds.Count > 0) _sound = player.AudioTrackInfo.Selected; } catch (Exception ex) { UdpLog.Info(Tag, "sound in use: " + ex.Message); }
+                    UdpLog.Info(Tag, _sounds.Count + " sounds (" + _sound + "), " + _texts.Count + " subtitles");
+                }
                 player.Start();
             }).ConfigureAwait(false);
             UdpLog.Info(Tag, "Start; " + _info + "; audio focus = " + Audio());
@@ -189,7 +258,7 @@ namespace PTizen.Platform
             _disposed = true;
             var p = _player;
             _player = null;
-            if (p == null) return;
+            if (p == null) { if (_handed && _platform != null) _platform.StartWarmer(); return; }          // cancelled before there was a player: the source of the TV would go on sounding
             try
             {
                 Ui.Run(() =>

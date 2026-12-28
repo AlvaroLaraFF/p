@@ -58,8 +58,8 @@ namespace PUi.Testing
     {
         public static readonly string[] All =
         {
-            "main-loading", "main", "category-loading", "category", "search", "search-results", "settings", "settings-edit",
-            "player-loading", "player", "player-paused", "player-buffering"
+            "main-loading", "main", "category-loading", "category", "search", "search-results", "settings", "settings-edit", "servers", "servers-done",
+            "player-loading", "player", "player-paused", "player-buffering", "movies", "movies-row", "movies-search", "movies-results", "movie", "series", "player-film", "player-subtitles", "player-subtitles-menu", "player-tracks", "player-sounds"
         };
 
         /// <summary>Extra scenes for touch devices (a finger held down, a list in the middle of a drag, the player's position bar being dragged...). Not valid on the TV.</summary>
@@ -87,7 +87,84 @@ namespace PUi.Testing
 
             public void Advance(double to, double step = 1.0 / 30)
             {
-                while (Now < to) { Now = Math.Min(to, Now + step); App.NeedsFrame(Now); }
+                while (Now < to) { Now = Math.Min(to, Now + step); if (!Platform.ImmediatePost) Platform.RunPosted(); App.NeedsFrame(Now); }
+            }
+
+            /// <summary>Lets the background work finish: runs what it posts until the condition is true (with ImmediatePost = false). The rig's clock does not move.</summary>
+            public void WaitFor(Func<bool> done, string what)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (true)
+                {
+                    Platform.RunPosted();
+                    if (done()) return;
+                    if (sw.Elapsed.TotalSeconds > 10) throw new TimeoutException("waiting for " + what + ": " + App.Current.Describe());
+                    System.Threading.Thread.Sleep(2);
+                }
+            }
+
+            /// <summary>Goes to the search of the films, looks for the text and waits for the results with their cards and posters.</summary>
+            public void SearchMovies(string text)
+            {
+                Platform.ImmediatePost = false;
+                App.GoSection(Section.Movies);
+                Advance(Now + 0.3);
+                App.Push(new MoviesScreen());
+                Advance(Now + 0.3);
+                Platform.Type(text);
+                Advance(Now + MoviesScreen.SettleSecs + 0.1);
+                WaitFor(() => !App.Current.Describe().Contains("searching"), "the search");
+                WaitPictures();
+            }
+
+            /// <summary>In the catalogue: waits for the rows near the screen and their posters.</summary>
+            public void WaitCatalog()
+            {
+                Advance(Now + 0.3);
+                WaitFor(() => { App.NeedsFrame(Now); return App.Current.Describe().Contains(" loaded=") && !App.Current.Describe().Contains(" loading"); }, "the catalogue");
+                Advance(Now + 0.3);
+                WaitPictures();
+            }
+
+            /// <summary>The card of a series with its first season open.</summary>
+            public void OpenSeries()
+            {
+                Platform.ImmediatePost = false;
+                var info = Services.Movies.GetCatalogPageAsync(new AceEngine.App.Movies.CatalogRow { Id = "series" }, 1, System.Threading.CancellationToken.None).Result.First(i => i.Info.Title == FakeMovies.Series[0].Title).Info;
+                App.Push(new MovieScreen(info));
+                WaitFor(() => App.Current.Describe().Contains("seasons=3"), "the seasons");
+                Advance(Now + 0.2);
+                if (Platform.Capabilities.HasTouch) { var t = App.Current.TouchTargets().First(x => x.Id == "season:1"); Tap((t.Rect.Left + t.Rect.Right) / 2, (t.Rect.Top + t.Rect.Bottom) / 2); }
+                else Platform.PressKey(UiKey.Ok);
+                WaitFor(() => App.Current.Describe().Contains("open=1"), "the episodes");
+                Advance(Now + 0.3);
+                WaitPictures();
+            }
+
+            /// <summary>With a film playing and its panel up: the menu of the sounds and the subtitles.</summary>
+            public void OpenSubtitles()
+            {
+                Advance(Now + 0.3);
+                if (Platform.Capabilities.HasTouch) TapTarget("subtitles"); else { Platform.PressKey(UiKey.Right); Platform.PressKey(UiKey.Right); Platform.PressKey(UiKey.Ok); }
+                WaitFor(() => App.Current.Describe().Contains("subs=5"), "the list of subtitles");
+            }
+
+            public void TapTarget(string id) { var t = App.Current.TouchTargets().First(x => x.Id == id); Tap((t.Rect.Left + t.Rect.Right) / 2, (t.Rect.Top + t.Rect.Bottom) / 2); }
+
+            /// <summary>With a film playing and its panel up: opens the menu of the subtitles and takes the first one.</summary>
+            public void PickSubtitles(bool leaveOpen)
+            {
+                OpenSubtitles();
+                if (Platform.Capabilities.HasTouch) TapTarget("subs:0"); else Platform.PressKey(UiKey.Ok);
+                WaitFor(() => App.Current.Describe().Contains("subtitle=1"), "the subtitle");
+                if (!leaveOpen) { Platform.PressKey(UiKey.Back); Advance(Now + 6); }
+            }
+
+            /// <summary>Draws until no picture is missing, and gives them time to appear.</summary>
+            public void WaitPictures()
+            {
+                for (int i = 0; i < 3; i++) { Render(Now + 0.1).Dispose(); WaitFor(() => !App.Current.Describe().Contains(" asking") && !App.Context.Posters.Loading, "the pictures"); }
+                Render(Now + 0.1).Dispose(); Advance(Now + 0.6);
             }
 
             // ---- a finger, in logical coordinates, with the rig's clock as the event time
@@ -199,7 +276,7 @@ namespace PUi.Testing
                         r.Platform.TextInput = null;
                         r.App.Start();
                         r.Services.Search.AddRecentQuery("nba"); r.Services.Search.AddRecentQuery("dazn f1"); r.Services.Search.AddRecentQuery("liga");
-                        r.App.GoSection(Section.Search);
+                        r.App.Push(new SearchScreen());
                         r.Advance(0.5);
                         var field = r.App.Current.TouchTargets().First(t => t.Id == "field");
                         r.Tap((field.Rect.Left + field.Rect.Right) / 2, (field.Rect.Top + field.Rect.Bottom) / 2);
@@ -210,7 +287,7 @@ namespace PUi.Testing
                     {
                         r.App.Start();
                         r.Services.Search.AddRecentQuery("nba"); r.Services.Search.AddRecentQuery("dazn f1"); r.Services.Search.AddRecentQuery("liga");
-                        r.App.GoSection(Section.Search);
+                        r.App.Push(new SearchScreen());
                         r.Advance(0.5);
                         r.Checker.Default = LinkState.Checking;
                         var hits = r.Services.Search.Search("liga");
@@ -432,13 +509,13 @@ namespace PUi.Testing
                 case "search":
                     r.App.Start();
                     r.Services.Search.AddRecentQuery("nba"); r.Services.Search.AddRecentQuery("dazn f1"); r.Services.Search.AddRecentQuery("liga");
-                    r.App.GoSection(Section.Search);
+                    r.App.Push(new SearchScreen());
                     break;
                 case "search-results":
                     {
                         r.App.Start();
                         r.Services.Search.AddRecentQuery("nba"); r.Services.Search.AddRecentQuery("dazn f1"); r.Services.Search.AddRecentQuery("liga");
-                        r.App.GoSection(Section.Search);
+                        r.App.Push(new SearchScreen());
                         r.Checker.Default = LinkState.Checking;
                         var hits = r.Services.Search.Search("liga");
                         int[] peers = { 74, 41, 28, 12 };
@@ -447,12 +524,31 @@ namespace PUi.Testing
                         break;
                     }
                 case "settings":
+                    r.Services.Servers = new FakeServerList();
                     DesktopSystemInfo.Fixed = new PUi.Platform.SystemInfoData { OsName = "Tizen", OsVersion = "5.5", Model = "QE65Q64T", Runtime = ".NET Core 3.0.0", MemoryFreeMiB = 412, MemoryTotalMiB = 1536, LocalIp = "192.168.0.20" };
                     r.App.Start();
                     r.App.GoSection(Section.Settings);
                     r.Advance(0.2);
                     if (!touch) r.Platform.PressKey(UiKey.Down);                        // UPnP, as in the design
                     break;
+                case "servers":
+                case "servers-done":
+                    {
+                        var servers = new FakeServerList { Count = name == "servers" ? 523 : 531 };
+                        r.Services.Servers = servers;
+                        r.App.Start();
+                        r.Platform.ImmediatePost = false;
+                        r.App.Push(new ServersScreen());
+                        r.WaitFor(() => servers.Updates == 1, "the update");
+                        r.Advance(0.2);
+                        servers.Progress.OnProgress("visiting", 0.12, "652 de 5434 webs");
+                        r.Render(0.4).Dispose(); r.Advance(60, 0.5);
+                        servers.Progress.OnProgress("visiting", 0.37, "2010 de 5434 webs");
+                        if (name == "servers") break;
+                        servers.End.SetResult(true);
+                        r.WaitFor(() => r.App.Describe().Contains("Done"), "the end");
+                        break;
+                    }
                 case "settings-edit":
                 case "settings-minus":
                     DesktopSystemInfo.Fixed = new PUi.Platform.SystemInfoData { OsName = "Tizen", OsVersion = "5.5", Model = "QE65Q64T", Runtime = ".NET Core 3.0.0", MemoryFreeMiB = 412, MemoryTotalMiB = 1536, LocalIp = "192.168.0.20" };
@@ -495,6 +591,60 @@ namespace PUi.Testing
                             if (r.Platform.Screen.IsCompact && r.Platform.Screen.Orientation == ScreenOrientation.Portrait) r.App.Current.TouchTargets().First(t => t.Id == "fullscreen").Tap();
                             r.Advance(r.Now + 0.8);
                         }
+                        break;
+                    }
+                case "movies":
+                case "movies-row":
+                    r.Platform.ImmediatePost = false;
+                    r.App.Start();
+                    r.App.GoSection(Section.Movies);
+                    r.WaitCatalog();
+                    if (name == "movies-row" && !touch) { r.Platform.PressKey(UiKey.Down); for (int i = 0; i < 9; i++) { r.Platform.PressKey(UiKey.Right); r.Advance(r.Now + 0.1); } r.Advance(r.Now + 0.5); r.WaitCatalog(); }
+                    break;
+                case "movies-search":
+                    r.App.Start();
+                    r.App.Push(new MoviesScreen());
+                    break;
+                case "series":
+                    r.Platform.ImmediatePost = false;
+                    r.App.Start();
+                    r.OpenSeries();
+                    break;
+                case "movies-results":
+                    r.App.Start();
+                    r.SearchMovies("cine");
+                    break;
+                case "movie":
+                    r.App.Start();
+                    r.SearchMovies("cine");
+                    r.App.Push(new MovieScreen(new AceEngine.App.Movies.MovieTitle { Title = FakeMovies.Films[0].Title, Year = FakeMovies.Films[0].Year }, null));
+                    r.WaitFor(() => r.App.Current.Describe().Contains("versions=3"), "the versions");
+                    r.WaitPictures();
+                    break;
+                case "player-film":
+                case "player-subtitles":
+                case "player-subtitles-menu":
+                case "player-tracks":
+                case "player-sounds":
+                    {
+                        r.Platform.ImmediatePost = false;
+                        r.App.Start();
+                        var entry = AceEngine.Sources.LinkEntry.FromTorrent(FakeMovies.Films[0].Title, "magnet:?xt=urn:btih:" + 1.ToString("x40"), null);
+                        r.App.Push(new PlayerScreen(new PlayContext(new List<Channel> { new Channel { Id = entry.Key, Name = entry.Name, Quality = "1080p", Entry = entry } }, 0)));
+                        var pb = r.Playback.Created.Last();
+                        WaitStarted(pb);
+                        pb.Push(s => { s.Phase = PlayPhase.Playing; s.PositionMs = 2415000; s.DurationMs = 5760000; s.Peers = 14; s.DownBytesPerSec = 1900 * 1024; s.UpBytesPerSec = 96 * 1024; });
+                        r.Advance(0.1);
+                        if (touch) TapPicture(r); else r.Platform.PressKey(UiKey.Ok);
+                        if (name == "player-tracks" || name == "player-sounds")
+                        {
+                            pb.Tracks = new FakeTracks();
+                            r.OpenSubtitles();
+                            if (name == "player-sounds") { if (touch) r.TapTarget("subs:sounds"); else { for (int i = 0; i < 4; i++) r.Platform.PressKey(UiKey.Up); r.Platform.PressKey(UiKey.Left); r.Platform.PressKey(UiKey.Down); } }
+                            else { if (touch) { while (!r.App.Current.TouchTargets().Any(t => t.Id == "subs:3")) r.TapTarget("subs:more"); r.TapTarget("subs:3"); } else { for (int i = 0; i < 6; i++) r.Platform.PressKey(UiKey.Down); r.Platform.PressKey(UiKey.Ok); } r.WaitFor(() => r.App.Current.Describe().Contains(" subtitle="), "the subtitle"); }
+                            r.Advance(r.Now + 0.4);
+                        }
+                        else if (name != "player-film") r.PickSubtitles(name == "player-subtitles-menu");
                         break;
                     }
                 case "player-scrub":

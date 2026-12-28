@@ -14,14 +14,14 @@ namespace PUi.Screens
 {
     /// <summary>
     /// Settings (design Settings), in two columns. Left, the SWITCHES: only live, UPnP with its state and Ace's central search
-    /// (off by default). Right, the SELECTORS: minimum resolution (any, 720p, 1080p, 4K), language (all, Spanish, English, Portuguese, Polish and those
+    /// (off by default), and the button that makes the list of servers again (ServersScreen). Right, the SELECTORS: minimum resolution (any, 720p, 1080p, 4K), language (all, Spanish, English, Portuguese, Polish and those
     /// present in the data) and upload (always on, maximum from 128 KB/s to 2 MB/s), and below the system information (P! version, operating system, device,
     /// runtime, memory, IP and P2P port; each shell contributes it through IPlatform.SystemInfo). The selectors only change value in edit mode (OK enters; see
     /// EditableSelector); left from the left column goes to the menu. The sender's signature is still active internally but no longer shown; TSService has been removed from the app (see UserSettings.TsServiceEnabled).
     /// </summary>
     public sealed partial class SettingsScreen : SectionScreen
     {
-        private enum Kind { Toggle, Stepper, Sysinfo }
+        private enum Kind { Toggle, Stepper, Button, Sysinfo }
 
         private sealed class Row
         {
@@ -94,6 +94,10 @@ namespace PUi.Screens
                 new Row { Id = "upload", Title = "Subida", Desc = "Lo que ves también se comparte con otros espectadores. Siempre activa: sin ella te atienden peor. Ajusta el máximo.", Kind = Kind.Stepper, Column = 1, GapBefore = 14, Group = 1, Value = FormatUpload(s.UploadKBps), Status = "Siempre activa", Tone = 0 },
                 new Row { Id = "sysinfo", Title = "", Desc = "", Kind = Kind.Sysinfo, Column = 1, GapBefore = 34, Group = 2, Lines = SystemLines(net) },
             };
+            var servers = Ctx.Services.Servers;
+            if (servers != null)
+                rows.Insert(3, new Row { Id = "servers", Title = "Servidores", Desc = ServersText(servers) + " Volver a buscarlos lleva unos minutos, con la app abierta en esa pantalla.", Kind = Kind.Button, Column = 0, GapBefore = 14, Group = 0,
+                    CDesc = ServersText(servers) + " Buscarlos otra vez lleva unos minutos.", Value = "Actualizar" });
             // keep the animations and identity of the Focusables across rebuilds
             string focusId = Focused != null && !RailFocused ? Focused.Id : null;
             var old = _rows.ToDictionary(r => r.Id);
@@ -125,7 +129,7 @@ namespace PUi.Screens
                     continue;
                 }
                 // text: available width depending on the control on the right
-                float controlW = r.Kind == Kind.Toggle ? 76 : 248;
+                float controlW = r.Kind == Kind.Toggle ? 76 : r.Kind == Kind.Button ? ButtonWidth(r) : 248;
                 r.TextW = ColW - 2 * RowPadX - controlW - 28;
                 r.DescLines = gx.WrapText(r.Desc, 18, 400, r.TextW, 4);
                 float titleH = Math.Max(gx.LineHeight(24, 700), r.Status != null ? gx.LineHeight(15, 700) + 8 : 0);
@@ -148,6 +152,16 @@ namespace PUi.Screens
                 var keep = Content.FirstOrDefault(f => f.Id == focusId);
                 if (keep != null && keep != Focused) { Focused = null; SetFocus(keep, now, true); }
             }
+        }
+
+        private float ButtonWidth(Row r) { return Ctx.Compact ? Ctx.Gx.MeasureText(r.Value, 14, 700) + 32 : Ctx.Gx.MeasureText(r.Value, 20, 700) + 56; }
+
+        /// <summary>"523 servidores, del 28/12/2026."</summary>
+        private static string ServersText(AceEngine.App.IServerList servers)
+        {
+            DateTime at;
+            bool dated = DateTime.TryParse(servers.UpdatedAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out at);
+            return servers.Count + (servers.Count == 1 ? " servidor" : " servidores") + (dated ? ", del " + at.ToString("dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture) : "") + ".";
         }
 
         private const float SysLineH = 38;
@@ -177,6 +191,7 @@ namespace PUi.Screens
                 add("Red", redTxt);
             }
             else if (net.ListenPort > 0) add("Red", "puerto P2P " + net.ListenPort);
+            if (Ctx.Services.Movies != null && Ctx.Services.Movies.HasInfo) add("Fichas", "API de TMDB, sin su aval ni certificación");      // TMDB asks for it
             return res;
         }
 
@@ -313,6 +328,7 @@ namespace PUi.Screens
                 case "onlylive": s.OnlyLive = !s.OnlyLive; break;
                 case "upnp": s.UpnpEnabled = !s.UpnpEnabled; break;
                 case "acesearch": s.AceSearchEnabled = !s.AceSearchEnabled; break;
+                case "servers": Ctx.Nav.Push(new ServersScreen()); return;
                 default: return;                                // the selectors are managed by SectionScreen (OK enters editing)
             }
             Changed();
@@ -354,7 +370,7 @@ namespace PUi.Screens
                     (cv, gx, rr, f) => SysStatic(cv, gx, rr, r), null, 1f, false, warm);
                 return;
             }
-            Cards.Card(Ctx, c, it, 26, now, "set|" + r.Id + "|" + r.Title + "|" + r.Status + "|" + r.Tone + "|" + r.Desc.Length, 0.05f, Tokens.White(0.09f), 1, 20, 56,
+            Cards.Card(Ctx, c, it, 26, now, "set|" + r.Id + "|" + r.Title + "|" + r.Status + "|" + r.Tone + "|" + r.Desc, 0.05f, Tokens.White(0.09f), 1, 20, 56,
                 (cv, gx, rr, f) => RowStatic(cv, gx, rr, r), null, 1f, true, warm);
             if (!warm) DrawControl(c, r, now);
         }
@@ -408,6 +424,14 @@ namespace PUi.Screens
                 if (f > 0.01f) gx.StrokeRR(c, new SKRect(track.Left - 4, track.Top - 4, track.Right + 4, track.Bottom + 4), 25, 4, Tokens.C(157, 107, 255, 0.45f * f));
             }
             else if (r.Kind == Kind.Stepper) r.Sel.Draw(Ctx, c, now);
+            else if (r.Kind == Kind.Button) DrawButton(c, r, rr.Right - RowPadX, midY, 54, 20, f);
+        }
+
+        private void DrawButton(SKCanvas c, Row r, float right, float midY, float h, float size, float focus)
+        {
+            var box = new SKRect(right - ButtonWidth(r), midY - h / 2, right, midY + h / 2);
+            Ctx.Gx.FillRR(c, box, h / 2, Tokens.White(0.14f + 0.10f * focus));
+            Ctx.Gx.DrawTextAligned(c, r.Value, (box.Left + box.Right) / 2, Ctx.Gx.Baseline(box.Top, h, size, 700), size, 700, Tokens.Text, 0.5f);
         }
     }
 }

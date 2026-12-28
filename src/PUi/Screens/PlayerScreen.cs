@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using AceEngine.App;
+using AceEngine.App.Movies;
 using AceEngine.App.Tv;
 using AceEngine.Util;
 using PUi.Core;
@@ -38,6 +39,8 @@ namespace PUi.Screens
         /// <summary>The error card is already drawn as it is (nothing moves in it): until the state changes no further frame is needed.</summary>
         private bool _drewStatic;
         private bool _dead;
+        /// <summary>The film was opened before: as soon as it plays it goes to where it was (PlayContext.PositionMs).</summary>
+        private bool _resume;
         private readonly WatchTracker _watch = new WatchTracker();
         private SKImage _mockBlob; private float _mockPad;
 
@@ -64,9 +67,9 @@ namespace PUi.Screens
             }
         }
 
-        public void Leave() { UnregisterCastLocal(); StopPlayback(true); SetKeepScreenOn(false); LeaveCompact(); }
+        public void Leave() { NoteWatched(false); ResetSubtitles(); UnregisterCastLocal(); StopPlayback(true); SetKeepScreenOn(false); LeaveCompact(); }
 
-        public void Suspend() { UnregisterCastLocal(); _dead = true; StopPlayback(true); SetKeepScreenOn(false); ResetTouch(); LeaveCompact(); }
+        public void Suspend() { NoteWatched(false); ResetSubtitles(); UnregisterCastLocal(); _dead = true; StopPlayback(true); SetKeepScreenOn(false); ResetTouch(); LeaveCompact(); }
 
         /// <summary>The screen must not sleep while the player is open (and only then: menus may let it sleep). A no-op on the Samsung TV.</summary>
         private void SetKeepScreenOn(bool on)
@@ -82,7 +85,9 @@ namespace PUi.Screens
             StopPlayback();
             var ch = _pc.Current;
             if (ch == null) { _ctx.Nav.Pop(); return; }
-            _ctl.Reset(); _ctl.CanChangeChannel = _pc.List.Count > 1;
+            _ctl.Reset(); _ctl.CanChangeChannel = _pc.List.Count > 1; _ctl.Movie = _pc.IsMovie;
+            _resume = _pc.IsMovie && _pc.Film.PositionMs > 10000;
+            ResetSubtitles();
             _panel.Snap(0); _panelShown = false; _drewEmpty = false; _loadBar.Snap(0.05f); _veil.Snap(0); _scrim.Snap(0);
             _latest = new PlaybackStatus { Phase = PlayPhase.Resolving, Name = ch.Name };
             _statusDirty = true;
@@ -90,7 +95,7 @@ namespace PUi.Screens
             var pb = _ctx.Services.Playback.Create();
             _pb = pb;
             var cts = new CancellationTokenSource(); _cts = cts;
-            pb.Changed += st => { if (ReferenceEquals(_pb, pb)) { _latest = st; _statusDirty = true; _ctx.Nav.Invalidate(); } };
+            pb.Changed += st => { if (ReferenceEquals(_pb, pb)) { _latest = st; _statusDirty = true; } };          // twice a second for as long as it plays: Update says whether any of it is seen
             var entry = ch.Entry; string name = ch.Name;
             _runTask = Task.Run(async () =>
             {
@@ -123,6 +128,7 @@ namespace PUi.Screens
         // ---------------------------------------------------------------- keys
         public void OnKey(KeyPress key)
         {
+            if (_subsOpen) { _quiet = false; OnSubtitleKey(key.Key); return; }
             if (key.Key == UiKey.Back && _fullscreen) { ExitFullscreen(); return; }            // Back leaves full screen first
             if (_castMode) { OnCastKey(key); return; }
             if (_quiet && (key.Key == UiKey.Up || key.Key == UiKey.Down || key.Key == UiKey.Left || key.Key == UiKey.Right || key.Key == UiKey.Ok)) _quiet = false;       // a key brings the panel's focus back
@@ -145,12 +151,14 @@ namespace PUi.Screens
                 case PlayerAction.NextChannel: if (_pc.Move(1)) StartChannel(); break;
                 case PlayerAction.PrevChannel: if (_pc.Move(-1)) StartChannel(); break;
                 case PlayerAction.Retry: StartChannel(); break;
+                case PlayerAction.Subtitles: OpenSubtitles(); break;
             }
         }
 
         private void Seek(IPlayback pb, int seconds)
         {
             if (pb == null) return;
+            if (_ctl.Movie) seconds = _ctl.SeekStep(Math.Sign(seconds), _ctx.Now);
             if (_ctl.Status.IsLive) FireAndForget(pb.SeekBehindLiveAsync(TimeSpan.FromSeconds(seconds)));
             else FireAndForget(pb.SeekRelativeAsync(seconds * 1000L));
         }
@@ -169,6 +177,7 @@ namespace PUi.Screens
                 UpdateCast(now);
                 if (_castMode) return CastFrameDemand(now);
             }
+            bool news = _statusDirty;
             if (_statusDirty)
             {
                 _statusDirty = false;
@@ -178,9 +187,12 @@ namespace PUi.Screens
                 if (st != null) _ctl.OnStatus(st, now);
                 _loadBar.Set(_ctl.LoadProgressShown, now, 0.6);
                 if (before != _ctl.Mode) _drewEmpty = false;
+                if (_ctl.Movie && st != null) { NotePosition(st, now); if (UpdateMovie(st)) return FrameDemand.Full; }
             }
             _ctl.Tick(now);
-            if (_watch.Update(_ctl.Mode, now) && _pc.Current != null)
+            if (_ctl.Movie) UpdateSubtitle(now);
+            if (_subsOpen && (_ctl.Mode == PlayerMode.Loading || _ctl.Mode == PlayerMode.Error)) _subsOpen = false;
+            if (!_ctl.Movie && _watch.Update(_ctl.Mode, now) && _pc.Current != null)
             {
                 // more than 5 minutes in a row of real playback: the channel enters Recents
                 try { _ctx.Services.Recents.Played(_pc.Current); AceLog.Info("ui", "recent recorded: " + _pc.Current.Name); }
@@ -195,16 +207,48 @@ namespace PUi.Screens
             if (_ctl.Mode == PlayerMode.Loading) return FrameDemand.Ambient;
             bool anim = _panel.Active(now) || _veil.Active(now) || _scrim.Active(now) || _loadBar.Active(now) || _press.Active(now) || _scrub;
             if (anim) { _drewEmpty = false; return FrameDemand.Full; }
+            if (_subDirty) return FrameDemand.Full;
+            if (_subsOpen) return FrameDemand.Ambient;                                  // the ring of its focus, the spinner
             if (_ctl.Mode == PlayerMode.Buffering) return FrameDemand.Full;
             // "Sin fuentes por ahora" when opening a channel (error without having reached playback): the error screen has nothing that moves; one frame and then nothing (before, it was redrawn
             // at 30 per s the whole time the retry loop lasted)
             if (_ctl.Mode == PlayerMode.Error && !_ctl.Started) return _drewStatic ? FrameDemand.Idle : FrameDemand.Full;
             // panel visible or paused: the only thing that moves is decoration (the focused button's ring, the live dot's pulse): it slows down and stops at rest
-            if (_panel.Value(now) > 0.01f || _ctl.Mode == PlayerMode.Paused) return FrameDemand.Decor;
-            if (PageLayout) return FrameDemand.Decor;
+            // and what the player says, that is written on them
+            if (_panel.Value(now) > 0.01f || _ctl.Mode == PlayerMode.Paused || PageLayout) return news ? FrameDemand.Full : FrameDemand.Decor;
+            if (news && _ctl.Mode == PlayerMode.Error) return FrameDemand.Full;
             // nothing to see: one last empty (transparent) frame and then zero cost
             if (!_drewEmpty) return FrameDemand.Full;
             return MockVideo ? FrameDemand.Ambient : FrameDemand.Idle;
+        }
+
+        /// <summary>A film: remembers where it is, goes back there if it had been opened before, and at the end returns to its card (true).</summary>
+        private bool UpdateMovie(PlaybackStatus st)
+        {
+            if (st.Phase == PlayPhase.Ended) { NoteWatched(true); _pc.Film.PositionMs = 0; _ctx.Nav.Pop(); return true; }
+            if (st.Phase != PlayPhase.Playing && st.Phase != PlayPhase.Paused) return false;
+            if (_resume) { _resume = false; var pb = _pb; if (pb != null) FireAndForget(pb.SeekToAsync(_pc.Film.PositionMs)); }
+            else if (st.PositionMs > 0) { _pc.Film.PositionMs = st.PositionMs; if (st.DurationMs > 0) _pc.Film.DurationMs = st.DurationMs; }
+            if (_ctx.Now - _notedAt > NoteEverySecs) NoteWatched(false);                      // the app can be closed without asking
+            return false;
+        }
+
+        private const double NoteEverySecs = 30;
+        private double _notedAt;
+
+        /// <summary>For the row of what is half watched.</summary>
+        private void NoteWatched(bool ended)
+        {
+            if (!_pc.IsMovie || _ctx == null) return;
+            _notedAt = _ctx.Now;
+            var film = _pc.Film; var e = _pc.Current.Entry;
+            if (film.PositionMs <= 0) return;                                                 // it has not started, or it has just ended
+            if (film.Info != null && film.Info.OriginalLanguage.Length == 0) film.Info.OriginalLanguage = film.Original;
+            _ctx.Services.Watching.Note(new WatchedTitle
+            {
+                Title = film.Title, Info = film.Info, Link = e.Url, FilePath = e.FilePath, FileName = film.FileName, Quality = _pc.Current.Quality, PositionMs = film.PositionMs, DurationMs = film.DurationMs,
+                Sound = Heard(), Spoken = film.Spoken
+            }, ended);
         }
 
         public void Draw(SKCanvas c, double now)
@@ -223,7 +267,9 @@ namespace PUi.Screens
             float veil = _veil.Value(now);
             if (veil > 0.01f) { gx.FillRR(c, new SKRect(0, 0, Tokens.W, Tokens.H), 0, Tokens.C(5, 6, 12, 0.10f * veil)); DrawBufferRing(c, now, veil); }
             float p = _panel.Value(now);
-            if (p > 0.01f) DrawHud(c, now, p);
+            DrawSubtitleOver(c, Tokens.W, Tokens.H - 64 - (_subsOpen ? 0 : p * (Geom(gx).Panel.Height + 20)), 46, 1500, Hud);
+            if (p > 0.01f && !_subsOpen) DrawHud(c, now, p);
+            if (_subsOpen) DrawSubtitleMenu(c, now);
             DrawPress(c, now);
             if (mode == PlayerMode.Error) DrawErrorCard(c, now);
             _drewEmpty = p <= 0.01f;
@@ -235,9 +281,7 @@ namespace PUi.Screens
         {
             if (Compact) { DrawLoadingCompact(c, now); return; }
             var gx = _ctx.Gx;
-            c.Clear(Tokens.BgPlayerLoading);
-            _ctx.Lava.Draw(c, _ctx.Gpu, now, _ctx.Surface.HasBars ? (SKRect?)_ctx.SurfaceLogical : null);
-            gx.FillRR(c, _ctx.SurfaceLogical, 0, Tokens.C(5, 5, 12, 0.18f));
+            DrawLoadingBack(c, now);
             string title = _pc.Current != null ? _pc.Current.Name : "";
             string t = gx.Ellipsize(title, 44, 800, 1500);
             float tw = gx.MeasureText(t, 44, 800, -1.32f);
@@ -263,6 +307,7 @@ namespace PUi.Screens
             }
             else gx.FillRR(c, new SKRect(Tokens.W / 2f - 140, by, Tokens.W / 2f - 140 + 280 * Math.Max(0.03f, _loadBar.Value(now)), by + 4), 2, Tokens.TextA(0.95f));
             // peers and download
+            if (!_pc.Shared) return;
             var st = _ctl.Status;
             string peers = st.Peers.ToString(CultureInfo.InvariantCulture), speed = PlaybackStatus.FormatSpeed(st.DownBytesPerSec);
             float w1 = 20 + 8 + gx.MeasureText(peers, 17, 600), w2 = 18 + 6 + gx.MeasureText(speed, 17, 600);
@@ -273,6 +318,25 @@ namespace PUi.Screens
             x += w1 + 28;
             gx.DrawIcon(c, Icons.ArrowDown, x + 9, cy, 18, col, 2f);
             gx.DrawText(c, speed, x + 24, gx.Baseline(cy - stats / 2, stats, 17, 600), 17, 600, col);
+        }
+
+        /// <summary>Behind the title: a film has its own picture, out of focus; a channel, the lamp.</summary>
+        private void DrawLoadingBack(SKCanvas c, double now)
+        {
+            var all = _ctx.SurfaceLogical;
+            var info = _pc.IsMovie && _pc.Film != null ? _pc.Film.Info : null;
+            c.Clear(Tokens.BgPlayerLoading);
+            if (!MovieCards.HasPicture(info))
+            {
+                _ctx.Lava.Draw(c, _ctx.Gpu, now, _ctx.Surface.HasBars ? (SKRect?)all : null);
+                _ctx.Gx.FillRR(c, all, 0, Tokens.C(5, 5, 12, 0.18f));
+                return;
+            }
+            float a;
+            var img = MovieCards.Blurred(_ctx, info, now, out a);
+            if (img == null) return;
+            _ctx.Gx.DrawImage(c, img, all, a);
+            _ctx.Gx.FillRR(c, all, 0, Tokens.C(5, 5, 12, 0.42f));
         }
 
         private void ShadowText(SKCanvas c, string s, float x, float baseline, float size, int weight, SKColor col, float ls)
@@ -357,14 +421,25 @@ namespace PUi.Screens
             return "−" + (s / 60) + ":" + (s % 60).ToString("00");
         }
 
+        /// <summary>The last button of the panel: back to live or, in a film, its subtitles.</summary>
+        private string LastButton { get { return _ctl.Movie ? HasSounds ? "AUDIO Y SUBTÍTULOS" : "SUBTÍTULOS" : "DIRECTO"; } }
+
+        /// <summary>What the playhead's label says: the delay behind live, or the minute of the film.</summary>
+        private string KnobText(double now)
+        {
+            if (_ctl.Movie) return PlaybackStatus.FormatTime(_scrub ? (long)(_scrubFrac * _ctl.DurationMs) : _ctl.PositionMs);
+            return FormatBehind(_scrub ? (long)((1f - _scrubFrac) * _ctl.WindowMs) : _ctl.BehindMs(now));
+        }
+
         private void DrawHud(SKCanvas c, double now, float p)
         {
             var gx = _ctx.Gx;
             float slideTop = (1 - p) * -24, slideBottom = (1 - p) * 32;
             bool atLive = _ctl.AtLive(now);
             // --- top left: LIVE / delay
-            c.Save(); c.Translate(0, slideTop);
+            if (!_ctl.Movie)
             {
+                c.Save(); c.Translate(0, slideTop);
                 float h = gx.LineHeight(18, 800) + 24, y = 64;
                 if (atLive)
                 {
@@ -386,8 +461,8 @@ namespace PUi.Screens
                 // --- top right: next channel
                 var next = _pc.List.Count > 1 && _ctl.Mode != PlayerMode.Paused ? _pc.Peek(1) : null;      // on pause the design does not show the next-channel card
                 if (next != null) DrawNextCard(c, next, p, now);
+                c.Restore();
             }
-            c.Restore();
             // --- bottom: controls panel
             c.Save(); c.Translate(0, slideBottom);
             DrawPanel(c, now, p, atLive);
@@ -461,7 +536,7 @@ namespace PUi.Screens
             g.Back10Cx = xb + 32; xb += 64 + 18;
             g.PlayCx = xb + 42; xb += 84 + 18;
             g.Fwd10Cx = xb + 32;
-            float lh = 56, lw = 24 + 10 + 10 + gx.MeasureText("DIRECTO", 17, 800, 1.36f) + 24;
+            float lh = 56, lw = 24 + (_ctl.Movie ? 24 + 12 : 10 + 10) + gx.MeasureText(LastButton, 17, 800, 1.36f) + 24;
             g.Live = new SKRect(g.X1 - lw, g.Cy - lh / 2, g.X1, g.Cy + lh / 2);
             g.Back10Box = new SKRect(g.Back10Cx - 32, g.Cy - 32, g.Back10Cx + 32, g.Cy + 32);
             g.PlayBox = new SKRect(g.PlayCx - 42, g.Cy - 42, g.PlayCx + 42, g.Cy + 42);
@@ -486,13 +561,15 @@ namespace PUi.Screens
             float sh = gx.LineHeight(20, 700);
             string sPeers = st.Peers.ToString(CultureInfo.InvariantCulture), sDown = PlaybackStatus.FormatSpeed(st.DownBytesPerSec), sUp = PlaybackStatus.FormatSpeed(st.UpBytesPerSec);
             float wUp = 22 + 8 + gx.MeasureText(sUp, 20, 700), wDown = 22 + 8 + gx.MeasureText(sDown, 20, 700), wPeers = 24 + 10 + gx.MeasureText(sPeers, 20, 700);
-            float sx = x1 - (wPeers + 40 + wDown + 40 + wUp), sy = y0 + titleH - sh / 2 - 2;
+            bool shared = _pc.Shared;
+            float wAll = shared ? wPeers + 40 + wDown + 40 + wUp : wDown;
+            float sx = x1 - wAll, sy = y0 + titleH - sh / 2 - 2;
             var sc = Tokens.TextA(0.80f * p);
-            gx.DrawIcon(c, Icons.People, sx + 12, sy, 24, sc, 1.8f); gx.DrawText(c, sPeers, sx + 34, gx.Baseline(sy - sh / 2, sh, 20, 700), 20, 700, sc); sx += wPeers + 40;
+            if (shared) { gx.DrawIcon(c, Icons.People, sx + 12, sy, 24, sc, 1.8f); gx.DrawText(c, sPeers, sx + 34, gx.Baseline(sy - sh / 2, sh, 20, 700), 20, 700, sc); sx += wPeers + 40; }
             gx.DrawIcon(c, Icons.ArrowDown, sx + 11, sy, 22, sc, 2f); gx.DrawText(c, sDown, sx + 30, gx.Baseline(sy - sh / 2, sh, 20, 700), 20, 700, sc); sx += wDown + 40;
             var up = Tokens.WithAlpha(Tokens.Accent2, p);
-            gx.DrawIcon(c, Icons.ArrowUp, sx + 11, sy, 22, up, 2f); gx.DrawText(c, sUp, sx + 30, gx.Baseline(sy - sh / 2, sh, 20, 700), 20, 700, up);
-            float titleMax = (x1 - (wPeers + 40 + wDown + 40 + wUp)) - 48 - x0;
+            if (shared) { gx.DrawIcon(c, Icons.ArrowUp, sx + 11, sy, 22, up, 2f); gx.DrawText(c, sUp, sx + 30, gx.Baseline(sy - sh / 2, sh, 20, 700), 20, 700, up); }
+            float titleMax = (x1 - wAll) - 48 - x0;
             gx.DrawText(c, gx.Ellipsize(title ?? "", 44, 800, titleMax), x0, gx.Baseline(y0, titleH, 44, 800), 44, 800, colText, -1.32f);
 
             // timeline
@@ -503,16 +580,22 @@ namespace PUi.Screens
             gx.FillRR(c, new SKRect(x0, ty + 17, Math.Max(x0 + 1, kx), ty + 23), 3, Tokens.TextA(0.88f * p));
             gx.FillCircle(c, kx, ty + 20, 17, Tokens.C(157, 107, 255, 0.30f * p));
             gx.FillCircle(c, kx, ty + 20, 11, Tokens.WithAlpha(Tokens.Text, p));
-            _ctx.Fx.PulseDot(c, x1, ty + 20, 7, now, 10);
-            if (!atLive || _scrub)
+            if (!_ctl.Movie) _ctx.Fx.PulseDot(c, x1, ty + 20, 7, now, 10);
+            if (_scrub || !atLive && !_ctl.Movie)
             {
-                string b = FormatBehind(_scrub ? (long)((1f - _scrubFrac) * _ctl.WindowMs) : _ctl.BehindMs(now));
+                string b = KnobText(now);
                 float bw = gx.MeasureText(b, 15, 700) + 20, bh = gx.LineHeight(15, 700) + 8;
                 var br = new SKRect(kx - bw / 2, ty - 30, kx + bw / 2, ty - 30 + bh);
                 gx.FillRR(c, br, 8, Tokens.C(0, 0, 0, 0.6f * p));
                 gx.DrawTextAligned(c, b, kx, gx.Baseline(br.Top, bh, 15, 700), 15, 700, Tokens.WithAlpha(Tokens.Text, p), 0.5f);
             }
-            if (_ctl.WindowMs >= PlayerController.MinWindowMs)
+            if (_ctl.Movie)
+            {
+                float by = gx.Baseline(ty + 46, gx.LineHeight(19, 700), 19, 700);
+                gx.DrawText(c, PlaybackStatus.FormatTime(_ctl.PositionMs), x0, by, 19, 700, Tokens.TextA(0.86f * p));
+                if (_ctl.DurationMs > 0) gx.DrawTextAligned(c, PlaybackStatus.FormatTime(_ctl.DurationMs), x1, by, 19, 700, Tokens.TextA(0.58f * p), 1f);
+            }
+            else if (_ctl.WindowMs >= PlayerController.MinWindowMs)
                 gx.DrawText(c, FormatBehind(_ctl.WindowMs), x0, gx.Baseline(ty + 50, gx.LineHeight(15, 600), 15, 600), 15, 600, Tokens.TextA(0.58f * p));
 
             // buttons
@@ -521,12 +604,21 @@ namespace PUi.Screens
             DrawRound(c, g.Back10Cx, cy, 64, Icons.Back10, PanelButton.Back10, p, now, false);
             DrawRound(c, g.PlayCx, cy, 84, paused ? Icons.Play : Icons.Pause, PanelButton.PlayPause, p, now, true);
             DrawRound(c, g.Fwd10Cx, cy, 64, Icons.Forward10, PanelButton.Forward10, p, now, false);
-            // LIVE
+            // LIVE, or the subtitles of a film
             float lh = 56;
             var lr = g.Live;
             bool lf = !_quiet && _ctl.Focus == PanelButton.Live;
             float scale = lf ? 1.08f : 1f;
             c.Save(); c.Translate((lr.Left + lr.Right) / 2, cy); c.Scale(scale); c.Translate(-(lr.Left + lr.Right) / 2, -cy);
+            if (_ctl.Movie)
+            {
+                gx.FillRR(c, lr, 28, Tokens.White(0.10f * p));
+                gx.DrawIcon(c, Icons.Subtitles, lr.Left + 24 + 12, cy, 24, Tokens.WithAlpha(Tokens.Text, p), 1.8f);
+                gx.DrawText(c, LastButton, lr.Left + 24 + 24 + 12, gx.Baseline(lr.Top, lh, 17, 800), 17, 800, Tokens.WithAlpha(Tokens.Text, p), 1.36f);
+                if (lf) _ctx.Fx.FluidRing(c, lr, 28, p, now);
+                c.Restore();
+                return;
+            }
             if (atLive) gx.FillRR(c, lr, 28, Tokens.WithAlpha(Tokens.Accent, p));
             else { gx.FillRR(c, lr, 28, Tokens.C(63, 232, 207, 0.10f * p)); gx.StrokeRR(c, lr, 28, 1.5f, Tokens.WithAlpha(Tokens.Accent, p)); }
             var dc = atLive ? Tokens.C(4, 32, 28, p) : Tokens.WithAlpha(Tokens.Accent, p);
@@ -588,7 +680,7 @@ namespace PUi.Screens
             gx.FillRR(c, new SKRect(0, 0, Tokens.W, Tokens.H), 0, SKColor.Parse("#10131C"));
             if (_mockBlob == null) _mockBlob = Ambient.MakeBlob(1300, 620, 150, SKColor.Parse("#2A6F5E"), out _mockPad);
             gx.DrawImage(c, _mockBlob, new SKRect(300 - _mockPad, 160 - _mockPad, 300 + 1300 + _mockPad, 160 + 620 + _mockPad), 0.5f, SKFilterQuality.Medium);
-            string t = "[ VÍDEO EN DIRECTO ]";
+            string t = _ctl.Movie ? "[ PELÍCULA ]" : "[ VÍDEO EN DIRECTO ]";
             gx.DrawTextAligned(c, t, Tokens.W / 2f, gx.Baseline(420, 30, 22, 600), 22, 600, Tokens.TextA(0.30f), 0.5f, 4.4f);
         }
 
@@ -596,7 +688,7 @@ namespace PUi.Screens
         {
             var st = _ctl.Status;
             return "Player '" + (_pc.Current != null ? _pc.Current.Name : "") + "' mode=" + _ctl.Mode + " phase=" + st.Phase + " peers=" + st.Peers + " down=" + PlaybackStatus.FormatSpeed(st.DownBytesPerSec)
-                + " window=" + (st.TimeshiftWindowMs / 1000) + "s behind=" + (st.BehindLiveMs / 1000) + "s panel=" + (_panelShown ? "yes" : "no") + (st.Error != null ? " error=" + st.Error : "");
+                + (_ctl.Movie ? " at=" + PlaybackStatus.FormatTime(st.PositionMs) + "/" + PlaybackStatus.FormatTime(st.DurationMs) + SubtitleState : "") + " window=" + (st.TimeshiftWindowMs / 1000) + "s behind=" + (st.BehindLiveMs / 1000) + "s panel=" + (_panelShown ? "yes" : "no") + (st.Error != null ? " error=" + st.Error : "");
         }
     }
 }

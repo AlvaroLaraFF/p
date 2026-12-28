@@ -71,6 +71,53 @@ namespace PUi.Tests
         }
 
         [Fact]
+        public void WhatACategoryWasLookingForIsLeftInTheBackgroundAndAskedForAgainOnTheWayBack()
+        {
+            var r = Scenes.NewRig(Fonts);
+            r.App.Start(); r.Advance(0.5);
+            r.Platform.ImmediatePost = false;
+            var asked = new System.Collections.Generic.List<System.Threading.CancellationToken>();
+            var answers = new System.Collections.Generic.List<System.Threading.Tasks.TaskCompletionSource<System.Collections.Generic.IReadOnlyList<AceEngine.App.Tv.Channel>>>();
+            var all = r.Catalog.Channels.Take(12).ToList();
+            r.App.Push(new CategoryScreen("Fútbol", all.Take(4).ToList(), Section.Tv, ct =>
+            {
+                var t = new System.Threading.Tasks.TaskCompletionSource<System.Collections.Generic.IReadOnlyList<AceEngine.App.Tv.Channel>>();
+                lock (asked) { asked.Add(ct); answers.Add(t); }
+                return t.Task;
+            }));
+            r.WaitFor(() => { lock (asked) return asked.Count == 1; }, "the first question");
+            r.App.OnPause();
+            Assert.True(asked[0].IsCancellationRequested);
+            int batches = r.Checker.Batches.Count;
+            answers[0].SetResult(all.Skip(4).ToList());
+            System.Threading.Thread.Sleep(100); r.Platform.RunPosted();
+            Assert.Equal(batches, r.Checker.Batches.Count);                                // it arrives late: nothing is checked in the background
+
+            r.App.OnResume();
+            r.WaitFor(() => { lock (asked) return asked.Count == 2; }, "the second question");
+            Assert.False(asked[1].IsCancellationRequested);
+            answers[1].SetResult(all.Skip(4).ToList());
+            r.WaitFor(() => r.Checker.Batches.Last().Count == 12, "the channels of the servers");
+            r.App.OnPause(); r.App.OnResume();
+            System.Threading.Thread.Sleep(100); r.Platform.RunPosted();
+            Assert.Equal(2, asked.Count);                                                  // it had already answered
+            Assert.Equal(12, r.Checker.Batches.Last().Count);
+        }
+
+        [Fact]
+        public void WithTheVideoAloneOnTheScreenTheNewsOfThePlayerDrawNothing()
+        {
+            var c = PlayingChannel(); var r = c.R; var pb = r.Playback.Created[0];
+            r.Advance(r.Now + 12); r.Render(r.Now).Dispose();                              // the panel goes away by itself, and is erased
+            long frames = r.App.FramesFull;
+            for (int i = 0; i < 60; i++) { pb.Push(s => s.DownBytesPerSec = 1000 + i); r.App.NeedsFrame(r.Now += 1.0 / 30); }
+            Assert.Equal(frames, r.App.FramesFull);
+            r.Platform.PressKey(UiKey.Pause); r.Advance(r.Now + 0.5);                      // and with it there, they are seen
+            pb.Push(s => s.DownBytesPerSec = 5000);
+            Assert.True(r.App.NeedsFrame(r.Now += 1.0 / 30));
+        }
+
+        [Fact]
         public void ShortPauseComesBackToTheSameChannelLiveWithAudioAndAnOpaqueLoadingScreen()
         {
             var c = PlayingChannel(); var r = c.R;

@@ -57,9 +57,9 @@ namespace PUi.Screens
                 {
                     var r = g.Rows[i];
                     float rh;
-                    if (r.Kind == Kind.Toggle)
+                    if (r.Kind == Kind.Toggle || r.Kind == Kind.Button)
                     {
-                        r.TextW = colW - 18 - 16 - SwitchW - 14;
+                        r.TextW = colW - 18 - 16 - (r.Kind == Kind.Button ? ButtonWidth(r) : SwitchW) - 14;
                         r.DescLines = gx.WrapText(r.CDesc ?? r.Desc, 13, 500, r.TextW, 3);
                         rh = Math.Max(78, 14 + gx.LineHeight(16, 700) + 3 + r.DescLines.Count * 13 * 1.35f + 14);
                     }
@@ -116,6 +116,7 @@ namespace PUi.Screens
                     gx.FillCircle(c, x + 3 + 13 + 20 * k, midY, 13, Tokens.Lerp(Tokens.Text, Tokens.KnobOn, k));
                 }
                 else if (r.Kind == Kind.Stepper) r.Sel.Draw(Ctx, c, now);
+                else if (r.Kind == Kind.Button) DrawButton(c, r, it.R.Right - 16, midY, 38, 14, f);
             }
         }
 
@@ -141,7 +142,7 @@ namespace PUi.Screens
                     continue;
                 }
                 if (!last) gx.FillRR(c, new SKRect(rr.Left, rr.Bottom - 1, rr.Right, rr.Bottom), 0, Tokens.White(0.07f));
-                if (r.Kind == Kind.Toggle)
+                if (r.Kind == Kind.Toggle || r.Kind == Kind.Button)
                 {
                     float x = rr.Left + 18, titleH = gx.LineHeight(16, 700);
                     float total = titleH + 3 + r.DescLines.Count * 13 * 1.35f, y0 = rr.Top + (rr.Height - total) / 2;

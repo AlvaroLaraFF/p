@@ -105,9 +105,28 @@ namespace AceEngine.Tests.Cast
 
                 rig.Service.Stop();
                 Assert.Equal(CastState.Stopped, rig.Service.State);
-                Assert.True(rig.Renderer.Count("Stop") >= 1, "the TV was not told to stop");
+                Assert.True(await UntilAsync(() => rig.Renderer.Count("Stop") >= 1), "the TV was not told to stop");
                 Assert.Equal("STOPPED", rig.Renderer.State);
                 using (var http = new HttpClient()) await Assert.ThrowsAnyAsync<Exception>(() => http.GetAsync(res.Url));
+            }
+        }
+
+        [Fact]
+        public async Task StoppingDoesNotWaitForATvThatDoesNotAnswerButTheNextSendDoes()
+        {
+            using (var rig = new ServiceRig())
+            {
+                Assert.True((await rig.Service.SendAsync(rig.Target, rig.Link, "Uno", CancellationToken.None)).Ok);
+                rig.Renderer.StopMs = 1500;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                rig.Service.Stop();                                                          // from the interface: it would be frozen
+                Assert.True(sw.ElapsedMilliseconds < 1000, "it took " + sw.ElapsedMilliseconds + " ms");
+                Assert.Equal(CastState.Stopped, rig.Service.State);
+                var res = await rig.Service.SendAsync(rig.Target, rig.Link, "Dos", CancellationToken.None);
+                Assert.True(res.Ok, res.Reason + " | " + res.Detail);
+                Assert.True(await UntilAsync(() => rig.Renderer.State == "PLAYING"));
+                await Task.Delay(1000);
+                Assert.Equal("PLAYING", rig.Renderer.State);                                 // the late stop has not stopped the new channel
             }
         }
 

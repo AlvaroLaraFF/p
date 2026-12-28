@@ -6,9 +6,9 @@ namespace PUi.Core
 {
     public enum PlayerMode { Loading, Playing, Paused, Buffering, Error }
 
-    public enum PlayerAction { None, Exit, TogglePause, SeekBack, SeekForward, GoLive, NextChannel, PrevChannel, Retry }
+    public enum PlayerAction { None, Exit, TogglePause, SeekBack, SeekForward, GoLive, NextChannel, PrevChannel, Retry, Subtitles }
 
-    /// <summary>Buttons of the controls panel, from left to right.</summary>
+    /// <summary>Buttons of the controls panel, from left to right. In a film the last one is the subtitles.</summary>
     public enum PanelButton { Back10 = 0, PlayPause = 1, Forward10 = 2, Live = 3 }
 
     /// <summary>
@@ -29,6 +29,8 @@ namespace PUi.Core
         public double PanelUntil;
         public PanelButton Focus = PanelButton.PlayPause;
         public bool CanChangeChannel;
+        /// <summary>A film: the timeline is its duration and there is no live edge.</summary>
+        public bool Movie;
 
         private double _behindBaseMs, _behindBaseAt;
         private bool _hasBehind;
@@ -109,12 +111,28 @@ namespace PUi.Core
             {
                 case PanelButton.Back10: return PlayerAction.SeekBack;
                 case PanelButton.Forward10: return PlayerAction.SeekForward;
-                case PanelButton.Live: return PlayerAction.GoLive;
+                case PanelButton.Live: return Movie ? PlayerAction.Subtitles : PlayerAction.GoLive;
                 default: return PlayerAction.TogglePause;
             }
         }
 
         // ---------------------------------------------------------------- timeline
+        public long PositionMs { get { return Math.Max(0, Status.PositionMs); } }
+        public long DurationMs { get { return Math.Max(0, Status.DurationMs); } }
+
+        private double _stepAt = double.NegativeInfinity;
+        private int _stepDir, _stepCount;
+        /// <summary>
+        /// How many seconds a press of forward (dir 1) or back (dir -1) moves: 10, and in a film more the longer it is repeated (or held), or getting to the second half would take
+        /// hundreds of presses.
+        /// </summary>
+        public int SeekStep(int dir, double now)
+        {
+            _stepCount = Movie && dir == _stepDir && now - _stepAt < 0.7 ? _stepCount + 1 : 0;
+            _stepDir = dir; _stepAt = now;
+            return dir * (_stepCount < 4 ? 10 : _stepCount < 12 ? 30 : 60);
+        }
+
         /// <summary>What is stored behind the live edge, in ms (0 if there is no memory).</summary>
         public long WindowMs { get { return Math.Max(0, Status.TimeshiftWindowMs); } }
 
@@ -128,11 +146,12 @@ namespace PUi.Core
             return (long)Math.Max(0, max > 0 ? Math.Min(b, max) : b);
         }
 
-        public bool AtLive(double now) { return Mode != PlayerMode.Paused && BehindMs(now) < 2500; }
+        public bool AtLive(double now) { return !Movie && Mode != PlayerMode.Paused && BehindMs(now) < 2500; }
 
-        /// <summary>Position of the playhead on the timeline: 0 = oldest stored, 1 = live.</summary>
+        /// <summary>Position of the playhead on the timeline: 0 = oldest stored, 1 = live. In a film, from the beginning to the end.</summary>
         public float Fraction(double now)
         {
+            if (Movie) return DurationMs == 0 ? 0f : (float)Math.Min(1.0, (double)PositionMs / DurationMs);
             long w = WindowMs;
             if (w < MinWindowMs) return 1f;
             return (float)Math.Max(0.0, Math.Min(1.0, 1.0 - (double)BehindMs(now) / w));
@@ -185,7 +204,7 @@ namespace PUi.Core
                     {
                         case PanelButton.Back10: return PlayerAction.SeekBack;
                         case PanelButton.Forward10: return PlayerAction.SeekForward;
-                        case PanelButton.Live: return PlayerAction.GoLive;
+                        case PanelButton.Live: return Movie ? PlayerAction.Subtitles : PlayerAction.GoLive;
                         default: return PlayerAction.TogglePause;
                     }
             }

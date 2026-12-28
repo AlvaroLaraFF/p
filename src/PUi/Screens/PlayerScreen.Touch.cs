@@ -38,10 +38,11 @@ namespace PUi.Screens
         }
 
         /// <summary>The position bar can be dragged: there is a window of memory behind live to move in.</summary>
-        private bool CanScrub { get { return _ctl.Status.IsLive && _ctl.WindowMs >= PlayerController.MinWindowMs && _pb != null; } }
+        private bool CanScrub { get { return _pb != null && (_ctl.Movie ? _ctl.DurationMs > 0 : _ctl.Status.IsLive && _ctl.WindowMs >= PlayerController.MinWindowMs); } }
 
         private void CollectTargets(List<TouchTarget> into, double now)
         {
+            if (_subsOpen) { CollectSubtitleTargets(into); return; }
             if (Compact) { CollectCompactTargets(into, now); return; }
             if (!_panelShown || _ctl.Mode == PlayerMode.Loading) return;
             var gx = _ctx.Gx;
@@ -53,7 +54,7 @@ namespace PUi.Screens
             into.Add(Button("back10", g.Back10Box, 32, PanelButton.Back10));
             into.Add(Button("play", g.PlayBox, 42, PanelButton.PlayPause));
             into.Add(Button("forward10", g.Fwd10Box, 32, PanelButton.Forward10));
-            into.Add(Button("live", g.Live, 28, PanelButton.Live));
+            into.Add(Button(_ctl.Movie ? "subtitles" : "live", g.Live, 28, PanelButton.Live));
             if (_pc.List.Count > 1 && _ctl.Mode != PlayerMode.Paused && _ctl.CanChangeChannel)
                 into.Add(new TouchTarget { Id = "next", Rect = NextCardBox(gx), Radius = 24, Layer = 1, Tap = () => { _ctl.ShowPanel(_ctx.Now); Perform(PlayerAction.NextChannel); } });
         }
@@ -138,6 +139,7 @@ namespace PUi.Screens
         {
             var pb = _pb;
             if (pb == null) return;
+            if (_ctl.Movie) { _ctl.ShowPanel(now); FireAndForget(pb.SeekToAsync((long)(_scrubFrac * _ctl.DurationMs))); return; }
             long window = _ctl.WindowMs, behindNow = _ctl.BehindMs(now);
             long target = (long)Math.Round((1.0 - _scrubFrac) * window);
             _ctl.ShowPanel(now);

@@ -40,7 +40,7 @@ namespace PAndroid.GoogleCast
         private SessionListener _sessionListener;
         private MediaCallback _mediaCallback;
         private RemoteMediaClient _client;
-        private bool _activeScan, _disposed;
+        private bool _activeScan, _disposed, _searching = true;
         private volatile bool _loaded, _expectEnd;
         private TaskCompletionSource<bool> _starting;
         private string _startingId;
@@ -81,10 +81,26 @@ namespace PAndroid.GoogleCast
             {
                 if (_activeScan == on) return;
                 _activeScan = on;
-                _router.RemoveCallback(_routeCallback);
-                _router.AddCallback(_selector, _routeCallback, MediaRouter.CallbackFlagRequestDiscovery | (on ? MediaRouter.CallbackFlagPerformActiveScan : 0));
-                Rebuild();
+                Listen();
             });
+        }
+
+        public void SetSearching(bool on)
+        {
+            Post(() =>
+            {
+                if (_searching == on) return;
+                _searching = on;
+                Listen();
+            });
+        }
+
+        private void Listen()
+        {
+            _router.RemoveCallback(_routeCallback);
+            if (!_searching) return;                                 // the ones that were found stay on the list
+            _router.AddCallback(_selector, _routeCallback, MediaRouter.CallbackFlagRequestDiscovery | (_activeScan ? MediaRouter.CallbackFlagPerformActiveScan : 0));
+            Rebuild();
         }
 
         private void Rebuild()

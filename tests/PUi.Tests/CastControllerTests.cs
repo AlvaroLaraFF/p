@@ -91,6 +91,8 @@ namespace PUi.Tests
             public List<int> Volumes = new List<int>();
             public FakeEngine Engine;
             public void SetActiveScan(bool on) { lock (Scans) Scans.Add(on); }
+            public volatile bool Searching = true;
+            public void SetSearching(bool on) { Searching = on; }
             public async Task ConnectAsync(CastTarget target, CancellationToken ct)
             {
                 Interlocked.Increment(ref Connects); lock (Calls) Calls.Add("connect " + target.Id);
@@ -289,6 +291,25 @@ namespace PUi.Tests
                 r.C.WarmUp();
                 Thread.Sleep(150);
                 Assert.Equal(1, r.Engine.Discoveries);                                 // sending: the network is left alone
+                r.C.Stop();
+            }
+        }
+
+        [Fact]
+        public async Task InTheBackgroundNothingIsLookedForUnlessSomethingIsBeingSent()
+        {
+            using (var r = new Rig())
+            {
+                r.Engine.Found = new List<CastTarget> { r.Tv };
+                r.C.BeginSearch();
+                r.C.Rest();
+                Assert.False(r.Bridge.Searching);
+                Assert.False(r.C.Searching);
+                r.C.WarmUp();
+                Assert.True(r.Bridge.Searching);
+                Assert.True(await r.C.SendAsync(r.Dev("dlna:tv"), Ch("DAZN 1"), null, CancellationToken.None));
+                r.C.Rest();
+                Assert.True(r.Bridge.Searching);
                 r.C.Stop();
             }
         }

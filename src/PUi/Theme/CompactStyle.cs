@@ -28,9 +28,11 @@ namespace PUi.Theme
         public readonly int Cols;
 
         // ---------------------------------------------------------------- the section bar / rail
+        /// <summary>How many sections the menu has (TV, films, Settings).</summary>
+        public const int Sections = 3;
         /// <summary>The bar's pill (phone, tablet in portrait) or the rail (tablet in landscape).</summary>
         public readonly SKRect NavBox;
-        public readonly SKRect[] NavItem = new SKRect[3];
+        public readonly SKRect[] NavItem = new SKRect[Sections];
         public readonly float NavBoxRadius, NavItemRadius, NavIcon;
         /// <summary>The logo above the rail's items (empty where there is no rail).</summary>
         public readonly SKRect RailLogo;
@@ -52,6 +54,8 @@ namespace PUi.Theme
         public readonly float HeaderRight;
         /// <summary>The back arrow of a page's header, and the cast button at the right end of it (portrait; on the landscape rail it is RailCast).</summary>
         public readonly SKRect BackBox, HeaderCastBox;
+        /// <summary>The magnifier of a section's home, at the right end of the header; the cast button goes before it.</summary>
+        public readonly SKRect HeaderSearchBox;
 
         public CompactStyle(ScreenMetrics m)
         {
@@ -67,47 +71,51 @@ namespace PUi.Theme
                 // bottom bar: a 64 high pill, 16 from the sides
                 NavBox = new SKRect(16, h - 74, W - 16, h - 10);
                 NavBoxRadius = 32; NavItemRadius = 24; NavIcon = 24;
-                for (int i = 0; i < 3; i++)
+                for (int i = 0; i < Sections; i++)
                 {
-                    float cx = NavBox.Left + 10 + (NavBox.Width - 20) * (i + 0.5f) / 3f;
+                    float cx = NavBox.Left + 10 + (NavBox.Width - 20) * (i + 0.5f) / Sections;
                     NavItem[i] = new SKRect(cx - 32, NavBox.Top + 8, cx + 32, NavBox.Top + 56);
                 }
                 Main = new SKRect(0, 64, W, h - 84);
                 HomeL = 20; HomeR = W - 20; ListL = 16; ListR = W - 16;
                 HeaderCy = 30; HeaderBtn = 44; TitleX = 56; TitleXNoBack = 20; HeaderRight = W - 12;
                 BackBox = new SKRect(8, HeaderCy - 22, 52, HeaderCy + 22);
-                HeaderCastBox = new SKRect(W - 20 - 44, HeaderCy - 22, W - 20, HeaderCy + 22);
+                HeaderSearchBox = new SKRect(W - 20 - 44, HeaderCy - 22, W - 20, HeaderCy + 22);
+                HeaderCastBox = new SKRect(HeaderSearchBox.Left - 10 - 44, HeaderCy - 22, HeaderSearchBox.Left - 10, HeaderCy + 22);
             }
             else if (!SideRail)
             {
-                // tablet in portrait: a 360 x 72 pill centered
-                NavBox = new SKRect((W - 360) / 2, h - 88, (W + 360) / 2, h - 16);
+                // tablet in portrait: a 460 x 72 pill centered
+                NavBox = new SKRect((W - 460) / 2, h - 88, (W + 460) / 2, h - 16);
                 NavBoxRadius = 36; NavItemRadius = 27; NavIcon = 26;
-                for (int i = 0; i < 3; i++)
+                for (int i = 0; i < Sections; i++)
                 {
-                    float cx = NavBox.Left + 14 + (NavBox.Width - 28) * (i + 0.5f) / 3f;
+                    float cx = NavBox.Left + 14 + (NavBox.Width - 28) * (i + 0.5f) / Sections;
                     NavItem[i] = new SKRect(cx - 38, NavBox.Top + 9, cx + 38, NavBox.Top + 63);
                 }
                 Main = new SKRect(0, 88, W, h - 104);
                 HomeL = 32; HomeR = W - 32; ListL = 32; ListR = W - 32;
                 HeaderCy = 40; HeaderBtn = 48; TitleX = 92; TitleXNoBack = 32; HeaderRight = W - 28;
                 BackBox = new SKRect(28, HeaderCy - 24, 76, HeaderCy + 24);
-                HeaderCastBox = new SKRect(W - 32 - 52, HeaderCy - 26, W - 32, HeaderCy + 26);
+                HeaderSearchBox = new SKRect(W - 32 - 52, HeaderCy - 26, W - 32, HeaderCy + 26);
+                HeaderCastBox = new SKRect(HeaderSearchBox.Left - 12 - 52, HeaderCy - 26, HeaderSearchBox.Left - 12, HeaderCy + 26);
             }
             else
             {
-                // tablet in landscape: a rail 88 wide at the left with the logo, the three sections and the cast slot at the bottom
+                // tablet in landscape: a rail 88 wide at the left with the logo, the sections and the cast slot at the bottom
                 NavBox = new SKRect(16, 12, 104, h - 12);
                 NavBoxRadius = 30; NavItemRadius = 20; NavIcon = 26;
-                RailLogo = new SKRect(NavBox.Left + 21, NavBox.Top + 28, NavBox.Left + 67, NavBox.Top + 28 + 46);
-                float y = NavBox.Top + 28 + 46 + 18 + 14;
-                for (int i = 0; i < 3; i++) { NavItem[i] = new SKRect(NavBox.Left + 14, y, NavBox.Left + 74, y + 60); y += 74; }
-                RailCast = new SKRect(NavBox.Left + 14, NavBox.Bottom - 28 - 60, NavBox.Left + 74, NavBox.Bottom - 28);
+                bool low = h < 500;                                         // a phone on its side: everything closer together, or the last section would not fit
+                float pad = low ? 10 : 28, castH = low ? 52 : 60;
+                RailLogo = new SKRect(NavBox.Left + 21, NavBox.Top + pad, NavBox.Left + 67, NavBox.Top + pad + 46);
+                RailCast = new SKRect(NavBox.Left + 14, NavBox.Bottom - pad - castH, NavBox.Left + 74, NavBox.Bottom - pad);
+                float y = RailLogo.Bottom + (low ? 8 : 32), step = low ? (RailCast.Top - 2 - y) / Sections : 74, itemH = low ? step - 6 : 60;
+                for (int i = 0; i < Sections; i++) { NavItem[i] = new SKRect(NavBox.Left + 14, y, NavBox.Left + 74, y + itemH); y += step; }
                 Main = new SKRect(116, 0, W, h);
                 HomeL = 132; HomeR = W - 32; ListL = 132; ListR = W - 32;
                 HeaderCy = 52; HeaderBtn = 48; TitleX = 188; TitleXNoBack = 132; HeaderRight = W - 32;
                 BackBox = new SKRect(124, HeaderCy - 24, 172, HeaderCy + 24);
-                HeaderCastBox = new SKRect();
+                HeaderSearchBox = HeaderCastBox = new SKRect();
             }
         }
 

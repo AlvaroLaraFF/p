@@ -40,6 +40,10 @@ namespace PUi.Gfx
         public static readonly Icon Arrival = new Icon().S("M12 4v11 M7 11l5 5 5-5 M5 20h14");
         public static readonly Icon Close = new Icon().S("M6 6l12 12 M18 6L6 18");
 
+        public static readonly Icon Film = new Icon().SRoundRect(3, 5, 18, 14, 2.5f).S("M8 5v14 M16 5v14 M3 9.7h5 M3 14.3h5 M16 9.7h5 M16 14.3h5");
+        public static readonly Icon Subtitles = new Icon().SRoundRect(3, 5, 18, 14, 3f).S("M7 11h3 M13 11h4 M7 15h6 M16 15h1");
+        public static readonly Icon Star = new Icon().F("M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z");
+
         // phones and tablets (design-movil)
         public static readonly Icon Back = new Icon().S("M15 6l-6 6 6 6");
         public static readonly Icon Cast = new Icon().S("M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6 M3 13a6 6 0 0 1 6 6 M3 17a2 2 0 0 1 2 2");

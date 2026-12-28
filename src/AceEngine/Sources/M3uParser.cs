@@ -28,8 +28,8 @@ namespace AceEngine.Sources
             var res = new List<LinkEntry>();
             if (string.IsNullOrEmpty(text)) return res;
             if (text[0] == '﻿') text = text.Substring(1);
-            string title = null, group = null, extGroup = null;
-            bool hls = false;
+            string title = null, group = null, extGroup = null, language = "", country = "";
+            bool hls = false, picky = false;
             foreach (var raw in text.Split('\n'))
             {
                 var line = raw.Trim();
@@ -41,8 +41,9 @@ namespace AceEngine.Sources
                 {
                     if (line.StartsWith("#EXTINF:", StringComparison.OrdinalIgnoreCase))
                     {
-                        ParseExtInf(line.Substring(8), out title, out group);
+                        ParseExtInf(line.Substring(8), out title, out group, out language, out country, out picky);
                     }
+                    else if (line.StartsWith("#EXTVLCOPT:http-", StringComparison.OrdinalIgnoreCase)) picky = true;
                     else if (line.StartsWith("#EXTGRP:", StringComparison.OrdinalIgnoreCase)) extGroup = line.Substring(8).Trim();
                     continue;
                 }
@@ -53,8 +54,9 @@ namespace AceEngine.Sources
                     if (Uri.TryCreate(baseUrl, UriKind.Absolute, out b) && Uri.TryCreate(b, url, out abs)) url = abs.ToString();
                 }
                 var e = LinkEntry.FromUrl(Clip(title ?? DefaultName(url), MaxNameLength), url, Clip(group ?? extGroup, MaxNameLength));
+                e.Language = language; e.Country = country; e.Picky = picky;
                 res.Add(e);
-                title = null; group = null;
+                title = null; group = null; language = country = ""; picky = false;
             }
             // An HLS playlist (master or media) is not a channel list: its lines are not interpreted as links
             if (hls && baseUrl != null) return new List<LinkEntry> { LinkEntry.FromUrl(baseUrl.Substring(baseUrl.LastIndexOf('/') + 1), baseUrl) };
@@ -63,9 +65,11 @@ namespace AceEngine.Sources
 
         private static string Clip(string s, int n) { return s == null || s.Length <= n ? s : s.Substring(0, n); }
 
-        private static void ParseExtInf(string s, out string title, out string group)
+        private static readonly Regex IdCountry = new Regex(@"\.([a-z]{2})(?:@\w*)?$", RegexOptions.Compiled);
+
+        private static void ParseExtInf(string s, out string title, out string group, out string language, out string country, out bool picky)
         {
-            title = null; group = null;
+            title = null; group = null; language = country = ""; picky = false;
             // "<duration> attributes...,<title>": the comma that separates the title is the first one outside quotes (the title may contain commas)
             int comma = -1;
             bool inQ = false;
@@ -80,6 +84,10 @@ namespace AceEngine.Sources
             {
                 string k = m.Groups[1].Value.ToLowerInvariant();
                 if (k == "group-title") group = m.Groups[2].Value;
+                else if (k == "tvg-language") language = AceEngine.App.Tv.ChannelLanguages.Normalize(m.Groups[2].Value.Split(';', ',')[0]);
+                else if (k == "tvg-country" && m.Groups[2].Value.Length == 2) country = m.Groups[2].Value.ToLowerInvariant();
+                else if (k == "tvg-id" && country.Length == 0) { var c = IdCountry.Match(m.Groups[2].Value); if (c.Success) country = c.Groups[1].Value; }
+                else if (k == "http-referrer" || k == "http-user-agent") picky = m.Groups[2].Value.Length > 0;
                 else if (k == "tvg-name" && string.IsNullOrEmpty(t)) t = m.Groups[2].Value;
             }
             title = string.IsNullOrEmpty(t) ? null : t;

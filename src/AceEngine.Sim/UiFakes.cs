@@ -74,6 +74,7 @@ namespace AceEngine.Sim
         public void Stop() { Stopped = true; }
         public void TogglePause() { ToggleCount++; Set(s => { s.Phase = s.Phase == PlayPhase.Paused ? PlayPhase.Playing : PlayPhase.Paused; }); }
         public Task SeekRelativeAsync(long deltaMs) { LastSeek += deltaMs; return Task.CompletedTask; }
+        public Task SeekToAsync(long positionMs) { LastSeek = positionMs; return Task.CompletedTask; }
         public TimeSpan TimeshiftWindow { get; set; }
         public TimeSpan BehindLive { get; set; }
         public Task SeekBehindLiveAsync(TimeSpan delta) { BehindLive = TimeSpan.FromTicks(Math.Max(0, Math.Min(TimeshiftWindow.Ticks, BehindLive.Ticks - delta.Ticks))); return Task.CompletedTask; }

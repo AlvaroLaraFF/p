@@ -109,8 +109,8 @@ namespace PUi.Tests
             Assert.False(cs.SortEnabled);
             Assert.DoesNotContain("sort", cs.Describe());
             Assert.Contains("[menu", cs.Describe());
-            Press(r, UiKey.Up); Press(r, UiKey.Right); Press(r, UiKey.Ok);
-            Assert.Equal(SortMode.Arrival, cs.Sort);
+            Press(r, UiKey.Up); Press(r, UiKey.Right);
+            Assert.Contains("[menu", cs.Describe());                 // (OK here is the menu's: it goes back to the home of TV)
             // 1 row: the focus goes to the channel (the user had not touched anything yet... here already pressed, so it stays on the menu until Right is pressed)
             r.Checker.Set(chans[4], LinkState.Good, 3); r.Advance(r.Now + 0.4);
             Assert.False(cs.SortEnabled);
@@ -159,7 +159,7 @@ namespace PUi.Tests
             var r = Rig();
             for (int i = 1; i <= 12; i++) r.Services.Search.AddRecentQuery("busqueda reciente larga " + i);
             Assert.Equal(10, r.Services.Search.RecentQueries.Count);                  // at most 10: the two oldest went out
-            r.App.GoSection(Section.Search); r.Advance(r.Now + 0.4);
+            r.App.Push(new SearchScreen()); r.Advance(r.Now + 0.4);
             var s = (SearchScreen)r.App.Current;
             Assert.Equal(10, s.Chips.Count);
             Assert.True(s.ChipOverflow > 0, "10 long pills do not fit in one line");
@@ -184,21 +184,36 @@ namespace PUi.Tests
             // with few pills there is no scrolling
             var r2 = Rig();
             for (int i = 1; i <= 3; i++) r2.Services.Search.AddRecentQuery("q" + i);
-            r2.App.GoSection(Section.Search); r2.Advance(r2.Now + 0.4);
+            r2.App.Push(new SearchScreen()); r2.Advance(r2.Now + 0.4);
             var s2 = (SearchScreen)r2.App.Current;
             Assert.Equal(0, s2.ChipOverflow);
         }
 
         [Fact]
-        public void LeftFromTheGridGoesToTheMenuAndOkOnSearchSwitchesSection()
+        public void ANameThatNoChannelHasCanBeLookedForAmongTheFilms()
+        {
+            var r = Rig();
+            r.App.Push(new SearchScreen()); r.Advance(r.Now + 0.4);
+            foreach (var ch in "zzqx") { r.Platform.Raise(new KeyPress(UiKey.Char, ch.ToString(), ch)); r.Advance(r.Now + 0.1); }
+            r.Advance(r.Now + 1);
+            Press(r, UiKey.Down);
+            Assert.Contains("[focus films]", r.App.Current.Describe());
+            Press(r, UiKey.Ok);
+            Assert.IsType<MoviesScreen>(r.App.Current);
+            Assert.Contains("'zzqx'", r.App.Current.Name);
+            Press(r, UiKey.Back); Press(r, UiKey.Back);                // the first one clears the text
+            Assert.IsType<SearchScreen>(r.App.Current);
+        }
+
+        [Fact]
+        public void LeftFromTheGridGoesToTheMenuAndOkSwitchesSection()
         {
             var r = Rig();
             Press(r, UiKey.Left);
             Assert.Contains("menu", r.App.Current.Describe());
             Press(r, UiKey.Down); Press(r, UiKey.Ok);
-            Assert.IsType<SearchScreen>(r.App.Current);
-            Press(r, UiKey.Left); Assert.Contains("menu", r.App.Current.Describe());
-            Press(r, UiKey.Down); Press(r, UiKey.Ok);
+            Assert.IsType<CatalogScreen>(r.App.Current);
+            Press(r, UiKey.Left); Press(r, UiKey.Down); Press(r, UiKey.Ok);
             Assert.IsType<SettingsScreen>(r.App.Current);
             Press(r, UiKey.Back);                                     // Back from Settings returns to TV
             Assert.IsType<MainScreen>(r.App.Current);
@@ -207,10 +222,28 @@ namespace PUi.Tests
         }
 
         [Fact]
+        public void TheMagnifierOfTvIsAboveTheRecentsAndBackLeavesTheSearch()
+        {
+            var r = Rig();
+            Press(r, UiKey.Right); Press(r, UiKey.Right);
+            string from = r.App.Current.Describe();
+            Press(r, UiKey.Up);
+            Assert.Contains("[focus search]", r.App.Current.Describe());
+            Press(r, UiKey.Down);
+            Assert.Equal(from, r.App.Current.Describe());             // back to the card it came from, not to the one under the magnifier
+            Press(r, UiKey.Up); Press(r, UiKey.Ok);
+            Assert.IsType<SearchScreen>(r.App.Current);
+            Press(r, UiKey.Back);
+            Assert.IsType<MainScreen>(r.App.Current);
+            Assert.Contains("[focus search]", r.App.Current.Describe());
+            Assert.False(r.Platform.Exited);
+        }
+
+        [Fact]
         public void TypingSearchesInstantlyAndChecksTheResults()
         {
             var r = Rig();
-            r.App.GoSection(Section.Search); r.Advance(r.Now + 0.3);
+            r.App.Push(new SearchScreen()); r.Advance(r.Now + 0.3);
             r.Platform.Type("liga"); r.Advance(r.Now + 0.3);
             Assert.Contains("query='liga'", r.App.Current.Describe());
             var expected = r.Services.Search.Search("liga").Count;
@@ -261,7 +294,8 @@ namespace PUi.Tests
                 Assert.Equal(".NET Core 3.0.0", d["Runtime"]);
                 Assert.Equal("412 MiB libres de 1,5 GiB", d["Memoria"]);
                 Assert.Equal("192.168.0.20 · puerto P2P 8621", d["Red"]);
-                Assert.Equal(6, d.Count);
+                Assert.Contains("TMDB", d["Fichas"]);                    // whose data the films show (TMDB asks for it)
+                Assert.Equal(7, d.Count);
                 // what the platform does not know, does not appear
                 DesktopSystemInfo.Fixed = new PUi.Platform.SystemInfoData { OsName = "Android", OsVersion = "13" };
                 var r2 = SettingsRig(out saves);
@@ -363,7 +397,9 @@ namespace PUi.Tests
             var st = r.Services.Settings;
             Press(r, UiKey.Right); Press(r, UiKey.Down);              // Language
             Assert.Contains("[focus language]", r.App.Current.Describe());
+            Assert.Equal("es", st.Language);                          // only Spanish, unless it is changed
             Press(r, UiKey.Ok);
+            Press(r, UiKey.Left); Assert.Equal("", st.Language);
             Press(r, UiKey.Right); Assert.Equal("es", st.Language);
             Press(r, UiKey.Right); Assert.Equal("en", st.Language);
             Press(r, UiKey.Right); Assert.Equal("pt", st.Language);
@@ -389,7 +425,7 @@ namespace PUi.Tests
             var r = SettingsRig(out saves);
             Press(r, UiKey.Right); Press(r, UiKey.Ok);
             Assert.Contains(":zone", r.App.Current.Describe());
-            r.App.GoSection(Section.Search); r.Advance(r.Now + 0.3);
+            r.App.Push(new SearchScreen()); r.Advance(r.Now + 0.3);
             r.App.GoSection(Section.Settings); r.Advance(r.Now + 0.3);
             Assert.DoesNotContain(":zone", r.App.Current.Describe());
             Press(r, UiKey.Right);

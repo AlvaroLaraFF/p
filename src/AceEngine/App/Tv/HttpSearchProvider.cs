@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -39,6 +40,7 @@ namespace AceEngine.App.Tv
         private static readonly IReadOnlyList<RemoteResult> None = new RemoteResult[0];
         private readonly string _name;
         private readonly string _template;
+        private readonly IReadOnlyList<string> _ips;
         private readonly string _invalid;
         private readonly bool _templateMode, _hasQuery, _hasCategory;
         private readonly HttpSearchOptions _opt;
@@ -54,6 +56,7 @@ namespace AceEngine.App.Tv
             _cache = new RemoteResultCache(_opt.CacheTtl);
             string url = (config.Url ?? "").Trim();
             _template = url;
+            _ips = config.Ips;
             _hasQuery = url.Contains("{query}");
             _hasCategory = url.Contains("{category}");
             _templateMode = _hasQuery || _hasCategory;
@@ -124,8 +127,9 @@ namespace AceEngine.App.Tv
             {
                 Uri uri;
                 if (!Uri.TryCreate(buildUrl(), UriKind.Absolute, out uri)) throw new RemoteFetchException("invalid URL");
-                string text = await RemoteHttp.GetTextAsync(_http, uri, _opt.MaxBytes, _opt.Timeout, _opt.MaxRedirects, "application/json, audio/x-mpegurl;q=0.9, */*;q=0.5", ct).ConfigureAwait(false);
-                var list = RemoteResultParser.ParseAuto(text, _opt.MaxResults);
+                var answers = await RemoteHttp.GetFromEachAsync(_http, uri, _ips, t => RemoteResultParser.ParseAuto(t, _opt.MaxResults), _opt.MaxBytes, _opt.Timeout, _opt.MaxRedirects, "application/json, audio/x-mpegurl;q=0.9, */*;q=0.5", ct).ConfigureAwait(false);
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var list = answers.SelectMany(a => a).Where(r => seen.Add(r.Url)).Take(_opt.MaxResults).ToList();
                 _cache.Put(cacheKey, list);
                 _lastError = null;
                 return list;

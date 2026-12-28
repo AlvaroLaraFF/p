@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using AceEngine.Util;
 
@@ -19,8 +20,8 @@ namespace AceEngine.App.Tv
     public sealed class UserSettingsStore
     {
         public const int MaxFileBytes = 64 * 1024;
-        /// <summary>Version of the settings.json format (2: central search on by default).</summary>
-        public const int SettingsVersion = 2;
+        /// <summary>Version of the settings.json format (2: central search on by default; 3: only the channels in Spanish by default).</summary>
+        public const int SettingsVersion = 3;
         public const string FileName = "settings.json";
 
         private readonly string _path;
@@ -87,11 +88,20 @@ namespace AceEngine.App.Tv
             // The central search became on by default in version 2 of the file: the "false" of an earlier file was the old default value
             // (not a user choice) and is ignored. From version 2 on what is stored is respected.
             double version;
-            if (TryNumber(o, "version", out version) && version >= SettingsVersion && (b = MiniJson.GetBool(o, "aceSearchEnabled")).HasValue) s.AceSearchEnabled = b.Value;
+            if (TryNumber(o, "version", out version) && version >= 2 && (b = MiniJson.GetBool(o, "aceSearchEnabled")).HasValue) s.AceSearchEnabled = b.Value;
             double minRes;
             if (TryNumber(o, "minResolution", out minRes)) s.MinResolution = ChannelResolution.NormalizeStep((int)Math.Max(0, Math.Min(minRes, 100000)));
             string lang = MiniJson.GetString(o, "language");
-            if (lang != null) s.Language = ChannelLanguages.Normalize(lang);
+            // Only Spanish became the default in version 3 of the file: the "all" of an earlier one was the old default value
+            string known = ChannelLanguages.Normalize(lang);
+            if (known.Length > 0 || lang != null && lang.Length == 0 && version >= 3) s.Language = known;
+            var subs = MiniJson.GetObject(o, "subtitleFor");
+            if (subs != null)
+                foreach (var kv in subs.Take(40))
+                {
+                    var to = kv.Value as string;
+                    if (to != null && (kv.Key == UserSettings.AnyForeign || IsLanguage(kv.Key)) && (to.Length == 0 || IsLanguage(to))) s.SubtitleFor[kv.Key] = to;
+                }
             double kbps;
             if (TryNumber(o, "uploadKBps", out kbps)) s.UploadKBps = NearestUploadKBps(kbps);
             else
@@ -102,6 +112,8 @@ namespace AceEngine.App.Tv
             }
             return s;
         }
+
+        private static bool IsLanguage(string code) { return code.Length >= 2 && code.Length <= 3 && code.All(c => c >= 'a' && c <= 'z'); }
 
         private static bool TryNumber(Dictionary<string, object> o, string key, out double value)
         {
@@ -137,7 +149,8 @@ namespace AceEngine.App.Tv
             {
                 { "version", (long)SettingsVersion }, { "onlyLive", s.OnlyLive }, { "minResolution", (long)ChannelResolution.NormalizeStep(s.MinResolution) }, { "language", ChannelLanguages.Normalize(s.Language) },
                 { "uploadKBps", (long)NearestUploadKBps(s.UploadKBps) },
-                { "upnpEnabled", s.UpnpEnabled }, { "aceSearchEnabled", s.AceSearchEnabled }
+                { "upnpEnabled", s.UpnpEnabled }, { "aceSearchEnabled", s.AceSearchEnabled },
+                { "subtitleFor", s.SubtitleFor.ToDictionary(kv => kv.Key, kv => (object)kv.Value) }
             };
             return MiniJson.Stringify(o, true);
         }

@@ -101,6 +101,8 @@ namespace PAndroid
             _platform = new AndroidPlatform(this, _profile, _view, _video, _audio, data, fonts, RequestExit, ApplyOrientation);
             _view.ContextRecreated += () => { var a = _host != null ? _host.App : null; if (a != null) a.TrimMemory(); };
             var network = new AndroidNetworkInfo(app);
+            KnownHosts.Handler = PUi.Host.KnownHostsHandler.Create;
+            KnownHosts.DnsServers = network.DnsServers;
             var hooks = new PlatformHooks
             {
                 ConfigDefaults = defaults,
@@ -145,7 +147,7 @@ namespace PAndroid
                 _castStopRequested = () => { var c = _cast; if (c != null) c.Stop(); };
                 CastSendingService.StopRequested += _castStopRequested;
                 // the sending ended while the app is in the background (stopped from the TV, the channel went down): nothing keeps the engine alive any more
-                _cast.Idled += () => { if (_stopped && _runtime != null) System.Threading.Tasks.Task.Run(() => { try { _runtime.Services.Suspend(); } catch (Exception ex) { UdpLog.Warn("cast", "suspend: " + ex.Message); } }); };
+                _cast.Idled += () => { if (_stopped && _runtime != null) System.Threading.Tasks.Task.Run(() => { try { _runtime.Services.Suspend(); var c = _cast; if (c != null) c.Rest(); } catch (Exception ex) { UdpLog.Warn("cast", "suspend: " + ex.Message); } }); };
                 _cast.WarmUp();
             }
             catch (Exception ex) { UdpLog.Error("cast", "could not start 'Enviar a la tele': " + ex); _cast = null; }
@@ -211,7 +213,9 @@ namespace PAndroid
             UdpLog.Info("app", "OnStop");
             _stopped = true;
             if (_host != null) _host.Pause();
+            TrimCaches();                                                    // here, while there is still a surface: without it the memory of the GPU cannot be given back
             if (_view != null) _view.SetActive(false);
+            if (_cast != null) _cast.Rest();
             base.OnStop();
         }
 
@@ -239,6 +243,7 @@ namespace PAndroid
         {
             base.OnTrimMemory(level);
             UdpLog.Info("app", "OnTrimMemory " + level);
+            if (level == TrimMemory.UiHidden && _stopped) return;            // OnStop has already done it
             if ((int)level >= (int)TrimMemory.RunningLow) TrimCaches();
         }
 
@@ -251,7 +256,7 @@ namespace PAndroid
 
         private void TrimCaches()
         {
-            try { var a = _host != null ? _host.App : null; if (a != null) a.TrimMemory(); if (_view != null) _view.RequestPurge(); }
+            try { var a = _host != null ? _host.App : null; if (a != null) a.TrimMemory(); if (_view != null) _view.Purge(); }
             catch (Exception ex) { UdpLog.Warn("app", "trim: " + ex.Message); }
         }
 

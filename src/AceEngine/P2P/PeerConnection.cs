@@ -45,6 +45,10 @@ namespace AceEngine.P2P
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly ConcurrentQueue<byte[]> _sendQueue = new ConcurrentQueue<byte[]>();
         private readonly SemaphoreSlim _sendSignal = new SemaphoreSlim(0);
+        private long _queued;
+        /// <summary>What is waiting to be sent. A peer that asks and does not read would make it grow for as long as it is connected: past this, what it asks for is dropped.</summary>
+        internal long QueuedBytes { get { return Interlocked.Read(ref _queued); } }
+        internal const long MaxQueuedBytes = 2 * 1024 * 1024;
         private int _closed;
         private IPeerHost _host;
 
@@ -248,6 +252,7 @@ namespace AceEngine.P2P
                     byte[] frame;
                     while (_sendQueue.TryDequeue(out frame))
                     {
+                        Interlocked.Add(ref _queued, -frame.Length);
                         if (frame.Length > batch.Length - used)
                         {
                             if (used > 0)
@@ -278,6 +283,7 @@ namespace AceEngine.P2P
         public void Send(byte[] frame)
         {
             if (IsClosed) return;
+            Interlocked.Add(ref _queued, frame.Length);
             _sendQueue.Enqueue(frame);
             _sendSignal.Release();
         }

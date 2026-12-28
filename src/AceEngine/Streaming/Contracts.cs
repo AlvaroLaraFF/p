@@ -72,6 +72,15 @@ namespace AceEngine.Streaming
     }
 
     /// <summary>
+    /// Optional extension of the contract: a reader that only looks. It gives what the session has downloaded for the others, waiting for it as long as it takes, and never makes it download
+    /// from another place: the playback does not notice.
+    /// </summary>
+    public interface IQuietReads
+    {
+        IStreamReader OpenQuietReader(long offset);
+    }
+
+    /// <summary>
     /// Optional extension of the contract: a live stream with memory (timeshift) can start serving behind the live point. The local
     /// server uses it with the URL parameter ?back=&lt;ms&gt;.
     /// </summary>

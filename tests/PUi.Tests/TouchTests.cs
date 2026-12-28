@@ -48,7 +48,7 @@ namespace PUi.Tests
         {
             var r = Phone();
             TapOn(r, "rail1");
-            Assert.IsType<SearchScreen>(r.App.Current);
+            Assert.IsType<CatalogScreen>(r.App.Current);
             TapOn(r, "rail2");
             Assert.IsType<SettingsScreen>(r.App.Current);
             TapOn(r, "rail0");
@@ -136,7 +136,7 @@ namespace PUi.Tests
             var r = Scenes.Build("search", Fonts, Device.Phone);
             TapOn(r, "chip:nba");
             Assert.Contains("query='nba'", r.App.Describe());
-            r.App.GoSection(Section.Tv); r.App.GoSection(Section.Search); r.Advance(r.Now + 0.5);
+            r.App.GoSection(Section.Tv); r.App.Push(new SearchScreen()); r.Advance(r.Now + 0.5);
             TapOn(r, "k:futbol");
             var cat = Assert.IsType<CategoryScreen>(r.App.Current);
             Assert.Contains("Fútbol", cat.Describe());
@@ -367,7 +367,7 @@ namespace PUi.Tests
         public void TheRecentSearchesSlideSidewaysWhenTheyDoNotFit()
         {
             var r = Phone(rig => { for (int i = 0; i < 10; i++) rig.Services.Search.AddRecentQuery("canal numero " + (char)('a' + i) + " deportes"); });
-            r.App.GoSection(Section.Search); r.Advance(r.Now + 0.5);
+            r.App.Push(new SearchScreen()); r.Advance(r.Now + 0.5);
             var search = (SearchScreen)r.App.Current;
             Assert.True(search.ChipOverflow > 100);
             Assert.Equal(0f, search.ChipOffset);

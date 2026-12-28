@@ -58,19 +58,57 @@ namespace AceEngine.App.Tv
             {
                 lock (Gate)
                 {
-                    if (_shared == null)
-                    {
-                        var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate };
-                        _shared = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-                    }
+                    if (_shared == null) _shared = new HttpClient(NewHandler(false)) { Timeout = Timeout.InfiniteTimeSpan };
                     return _shared;
                 }
             }
         }
 
+        /// <summary>The platform's if it has put one (KnownHosts.Handler). None follows the redirects by itself.</summary>
+        public static HttpMessageHandler NewHandler(bool many)
+        {
+            return KnownHosts.Handler != null ? KnownHosts.Handler(many) : new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate };
+        }
+
         public static bool IsHttp(Uri u) { return u != null && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps); }
 
-        public static async Task<string> GetTextAsync(HttpClient http, Uri uri, int maxBytes, TimeSpan timeout, int maxRedirects, string accept, CancellationToken ct)
+        public static async Task<string> GetTextAsync(HttpClient http, Uri uri, int maxBytes, TimeSpan timeout, int maxRedirects, string accept, CancellationToken ct, string bearer = null)
+        {
+            var text = Encoding.UTF8.GetString(await GetBytesAsync(http, uri, maxBytes, timeout, maxRedirects, accept, ct, bearer).ConfigureAwait(false));
+            return text.Length > 0 && text[0] == '\uFEFF' ? text.Substring(1) : text;
+        }
+
+        /// <summary>
+        /// The same request to each of the IPs of a server at once (none = to its name), with the answers that arrive already interpreted. An IP that is down or answers something else only loses
+        /// its own; it throws if all of them fail. Over https the name is used: the certificate is for it.
+        /// </summary>
+        public static async Task<List<T>> GetFromEachAsync<T>(HttpClient http, Uri uri, IReadOnlyList<string> ips, Func<string, T> parse, int maxBytes, TimeSpan timeout, int maxRedirects, string accept, CancellationToken ct)
+        {
+            if (ips == null || ips.Count == 0 || uri.Scheme != Uri.UriSchemeHttp)
+                return new List<T> { parse(await GetTextAsync(http, uri, maxBytes, timeout, maxRedirects, accept, ct).ConfigureAwait(false)) };
+            var res = new List<T>();
+            Exception error = null;
+            var asks = ips.Select(async ip =>
+            {
+                try
+                {
+                    var body = await GetBytesAsync(http, new UriBuilder(uri) { Host = ip }.Uri, maxBytes, timeout, maxRedirects, accept, ct, null, uri.Authority).ConfigureAwait(false);
+                    var one = parse(Encoding.UTF8.GetString(body).TrimStart('\uFEFF'));
+                    lock (res) res.Add(one);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    AceLog.Info("search", uri.Authority + " at " + ip + ": " + ex.Message);
+                    lock (res) error = ex;
+                }
+            }).ToList();
+            await Task.WhenAll(asks).ConfigureAwait(false);
+            if (res.Count == 0) throw new RemoteFetchException(error.Message);
+            return res;
+        }
+
+        /// <summary>bearer = token of the Authorization header: only for the first address, never for where it redirects to. host = name of the server when uri has its IP.</summary>
+        public static async Task<byte[]> GetBytesAsync(HttpClient http, Uri uri, int maxBytes, TimeSpan timeout, int maxRedirects, string accept, CancellationToken ct, string bearer = null, string host = null)
         {
             using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
@@ -85,6 +123,8 @@ namespace AceEngine.App.Tv
                         {
                             req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
                             if (accept != null) req.Headers.TryAddWithoutValidation("Accept", accept);
+                            if (host != null && current.Authority == uri.Authority) req.Headers.Host = host;
+                            if (bearer != null && hop == 0) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + bearer);
                             using (var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false))
                             {
                                 int code = (int)resp.StatusCode;
@@ -100,11 +140,8 @@ namespace AceEngine.App.Tv
                                     continue;
                                 }
                                 if (!resp.IsSuccessStatusCode) throw new RemoteFetchException("HTTP " + code);
-                                byte[] body;
-                                try { body = await HttpLimits.ReadBodyAsync(resp.Content, maxBytes, cts.Token).ConfigureAwait(false); }
+                                try { return await HttpLimits.ReadBodyAsync(resp.Content, maxBytes, cts.Token).ConfigureAwait(false); }
                                 catch (System.IO.InvalidDataException) { throw new RemoteFetchException("response too large (maximum " + maxBytes + " bytes)"); }
-                                var text = Encoding.UTF8.GetString(body);
-                                return text.Length > 0 && text[0] == '﻿' ? text.Substring(1) : text;
                             }
                         }
                     }

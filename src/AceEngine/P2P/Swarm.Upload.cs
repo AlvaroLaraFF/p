@@ -18,7 +18,7 @@ namespace AceEngine.P2P
             if (_have == null) return;
             if (index < 0 || index >= _pieceCount) throw new ProtocolViolation("REQUEST out of range " + index);
             if (length <= 0 || length > 131072) throw new ProtocolViolation("REQUEST of " + length + " bytes");
-            if (peer.AmChoking || _opt.UploadSlots <= 0) return;
+            if (peer.AmChoking || _opt.UploadSlots <= 0 || peer.QueuedBytes > PeerConnection.MaxQueuedBytes) return;
             byte[] data;
             if (!_store.TryGetValue(index, out data)) return;       // evicted from RAM or we do not have it yet
             if (begin < 0 || begin + length > data.Length) throw new ProtocolViolation("REQUEST outside the piece");

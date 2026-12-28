@@ -18,7 +18,7 @@ namespace PUi.Tests
         private static Scenes.Rig SearchRig(System.Action<Scenes.Rig> setup = null)
         {
             var r = Phone(rig => { rig.Services.Search.AddRecentQuery("nba"); rig.Services.Search.AddRecentQuery("dazn f1"); rig.Checker.Default = AceEngine.Probe.LinkState.Good; if (setup != null) setup(rig); });
-            r.App.GoSection(Section.Search); r.Advance(r.Now + 0.5);
+            r.App.Push(new SearchScreen()); r.Advance(r.Now + 0.5);
             return r;
         }
 
@@ -132,7 +132,7 @@ namespace PUi.Tests
             TapOn(r, "rail0");
             Assert.False(Ime(r).IsShown);
 
-            r.App.GoSection(Section.Search); r.Advance(r.Now + 0.5);
+            r.App.Push(new SearchScreen()); r.Advance(r.Now + 0.5);
             TapOn(r, "field");
             Assert.True(Ime(r).IsShown);
             r.App.OnPause();
@@ -159,7 +159,7 @@ namespace PUi.Tests
         [Fact]
         public void WithARemoteAndNoTouchPUisOwnKeyboardIsUsedAsBefore()
         {
-            var tv = Scenes.NewRig(Fonts); tv.App.Start(); tv.App.GoSection(Section.Search); tv.Advance(0.5);
+            var tv = Scenes.NewRig(Fonts); tv.App.Start(); tv.App.Push(new SearchScreen()); tv.Advance(0.5);
             tv.Platform.PressKey(UiKey.Ok);
             Assert.Contains("keyboard", tv.App.Describe());
             Assert.Equal(0, Ime(tv).ShowCount);
@@ -170,7 +170,7 @@ namespace PUi.Tests
         {
             var r = Scenes.NewRig(Fonts);
             r.Platform.Capabilities = new PlatformCapabilities(hasRemote: true, hasKeyboard: true);
-            r.App.Start(); r.App.GoSection(Section.Search); r.Advance(0.5);
+            r.App.Start(); r.App.Push(new SearchScreen()); r.Advance(0.5);
             r.Platform.Type("nba");
             Assert.Contains("query='nba'", r.App.Describe());              // typed straight into the field
             r.Platform.PressKey(UiKey.Ok);

@@ -81,6 +81,7 @@ namespace PDesktop
             double t = 3.0;
             Device device = Device.Tv;
             bool guides = false, targets = false;
+            int serve = 0;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--device" && i + 1 < args.Length) device = Device.ByName(args[++i]);
@@ -97,6 +98,7 @@ namespace PDesktop
                 else if (args[i] == "--density" && i + 1 < args.Length) { device = Clone(device); device.Density = float.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); }
                 else if (args[i] == "--touch") { device = Clone(device); device.Capabilities = Device.TouchOnly; }
                 else if (args[i] == "--guides") guides = true;
+                else if (args[i] == "--serve") { if (i + 1 >= args.Length || !int.TryParse(args[i + 1], out serve)) serve = 8099; else i++; }
                 else if (args[i] == "--targets") targets = true;
                 else if (args[i] == "--out" && i + 1 < args.Length) outDir = args[++i];
                 else if (args[i] == "--screen" && i + 1 < args.Length) which = args[++i];
@@ -106,6 +108,7 @@ namespace PDesktop
                 {
                     Console.WriteLine("pdesk [--out DIR] [--screen " + string.Join("|", Scenes.All) + "|all] [--t SECONDS]");
                     Console.WriteLine("      [--device tv|phone|phoneLandscape|tablet|tabletPortrait] [--size WxH] [--insets L,T,R,B] [--density D] [--touch]   render on another screen (phone: 1080x2400 in portrait with status bar and gesture bar, touch only; tablet: 2560x1600; tabletPortrait: 1600x2560)");
+                    Console.WriteLine("pdesk --serve [PORT] [--device tv|phone|tablet]   the interface to use it from the browser (http://127.0.0.1:8099/): the app, with the servers of ~/p-config.json and real playback (GStreamer)");
                     Console.WriteLine("      [--guides] [--targets]   mark the covered edges and the canvas / every touch target and its touch zone");
                     Console.WriteLine("      touch devices also have the scenes: " + string.Join(", ", Scenes.TouchOnly));
                     Console.WriteLine("      and those of \"Enviar a la tele\": " + string.Join(", ", Scenes.CastScenes));
@@ -114,6 +117,7 @@ namespace PDesktop
             }
             for (int i = 0; i < args.Length; i++)
                 if (args[i] == "--icon" && i + 1 < args.Length) { MakeIcon(args[i + 1], i + 2 < args.Length ? int.Parse(args[i + 2]) : 117); return 0; }
+            if (serve > 0) return WebPreview.Run(serve, device);
             Directory.CreateDirectory(outDir);
             string fonts = Path.Combine(AppContext.BaseDirectory, "fonts");
             var names = which == "all" ? Scenes.All.Concat(device.HasTouch ? Scenes.TouchOnly.Concat(Scenes.CastScenes) : new string[0]).Concat(device.Name == "tv" && !device.HasTouch ? new[] { "states" } : new string[0]).ToArray() : which.Split(',');
@@ -130,7 +134,7 @@ namespace PDesktop
                 }
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 var rig = Scenes.Build(n, fonts, device.Name == "tv" && device.Width == 1920 && device.Height == 1080 && !device.HasTouch ? null : device);
-                using (var bmp = rig.Render(t))
+                using (var bmp = rig.Render(Math.Max(t, rig.Now)))
                 {
                     if (guides || targets) DrawGuides(bmp, rig, guides, targets);
                     Save(bmp, outDir, n, rig, sw);

@@ -85,7 +85,8 @@ namespace AceEngine.Resolve
                 int n = Cache.Load(r.CachePath);
                 if (n > 0) AceLog.Info(Tag, "resolution cache: " + n + " entries from " + r.CachePath);
             }
-            Trust = new TrustStore(r.TrustPath);
+            _cacheSave = new DelayedSave(SaveCacheQuietly, SaveAfter);
+            Trust = new TrustStore(r.TrustPath, null, SaveAfter);
             Hints = new PeerHintStore(r.HintsTtl);
             if (!string.IsNullOrEmpty(r.HintsPath))
             {
@@ -252,7 +253,7 @@ namespace AceEngine.Resolve
                 var trust = Trust.Evaluate(id, tf, won.Data, won.Report, Math.Max(1, r.WeakQuorum), r.TrustEnforce);
                 AceLog.Info(Tag, "content_id " + id + ": trust " + trust);
                 Cache.Put(id, won.Data);
-                SaveCacheQuietly();
+                _cacheSave.Ask();
                 var goodNow = Snapshot(good);
                 Hints.Add(id, goodNow);
                 return new ResolvedTransport { Transport = tf, Source = won.Source, HasContentId = true, RequestedContentId = id, GoodPeers = goodNow, Trust = trust };
@@ -270,6 +271,9 @@ namespace AceEngine.Resolve
             }
         }
 
+        /// <summary>Checking a list resolves hundreds of channels in a row, and each file is written whole.</summary>
+        private static readonly TimeSpan SaveAfter = TimeSpan.FromSeconds(10);
+        private readonly DelayedSave _cacheSave;
         private long _hintsSavedTicks;
         private int _hintsSaving;
 
@@ -387,7 +391,7 @@ namespace AceEngine.Resolve
                 if (toCache.Length <= MaxCachedInfoBytes)
                 {
                     Cache.Put(ihex, toCache);
-                    SaveCacheQuietly();
+                    _cacheSave.Ask();
                 }
                 var goodNow = Snapshot(good);
                 Hints.Add(ihex, goodNow);                                  // as with a content_id: those that served the descriptor are tried first when probing and opening
@@ -440,6 +444,8 @@ namespace AceEngine.Resolve
         public void Dispose()
         {
             SaveHintsNow();
+            _cacheSave.Dispose();
+            Trust.Dispose();
             if (_ownsHttp) _http.Dispose();
         }
     }

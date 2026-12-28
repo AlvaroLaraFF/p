@@ -78,6 +78,8 @@ namespace PUi.Cast
     {
         /// <summary>Look hard for Chromecasts (the sheet is open) or only passively (it is not).</summary>
         void SetActiveScan(bool on);
+        /// <summary>false = do not look for them at all: the app is in the background, and the radio would be kept awake for nothing.</summary>
+        void SetSearching(bool on);
         /// <summary>Selects the device and starts a Cast session on it. Completes when the session is up; throws if it cannot be started.</summary>
         Task ConnectAsync(CastTarget target, CancellationToken ct);
         /// <summary>Loads what the engine prepared (the HLS playlist, live, unknown duration, the title) on the connected device and starts it.</summary>

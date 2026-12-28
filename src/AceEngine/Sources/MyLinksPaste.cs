@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using AceEngine.Util;
@@ -110,6 +111,30 @@ namespace AceEngine.Sources
             return res;
         }
 
+        private static readonly Regex Updated = new Regex(@"\b(\d{2})/(\d{2})/(\d{4}) (\d{2}:\d{2})\b");
+
+        /// <summary>
+        /// The elements of the record with the latest "Actualizado: dd/MM/yyyy HH:mm", or of the first one if none says it: whoever keeps a list may leave its old versions under the same code, and the DNS
+        /// gives them in any order.
+        /// </summary>
+        private static List<RawElement> Newest(IList<string> records)
+        {
+            if (records.Count == 1) return Decode(records[0]);
+            List<RawElement> best = null;
+            string when = null;
+            FormatException error = null;
+            foreach (var r in records)
+            {
+                List<RawElement> els;
+                try { els = Decode(r); }
+                catch (FormatException ex) { error = error ?? ex; continue; }
+                string at = els.Select(e => Updated.Match(e.Name)).Where(m => m.Success).Select(m => m.Groups[3].Value + m.Groups[2].Value + m.Groups[1].Value + m.Groups[4].Value).FirstOrDefault() ?? "";
+                if (best == null || string.CompareOrdinal(at, when) > 0) { best = els; when = at; }
+            }
+            if (best == null) throw error;
+            return best;
+        }
+
         /// <summary>A stream element of the JSON.</summary>
         public sealed class RawElement
         {
@@ -177,7 +202,7 @@ namespace AceEngine.Sources
                 {
                     IList<string> recs = await _dns.QueryTxtAsync(c + "." + _suffix, ct).ConfigureAwait(false);
                     if (recs.Count == 0) { lock (gate) tree.Errors.Add(c + ": no TXT records"); return parts; }
-                    els = Decode(recs[0]);                                   // ONLY the first TXT record
+                    els = Newest(recs);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) when (ex is DnsException || ex is FormatException)

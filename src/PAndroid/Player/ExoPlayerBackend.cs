@@ -1,20 +1,24 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Android.Content;
 using Android.OS;
 using Android.Runtime;
 using AndroidX.Media3.Common;
+using AndroidX.Media3.Common.Text;
 using AndroidX.Media3.DataSource;
 using AndroidX.Media3.ExoPlayer;
 using AndroidX.Media3.ExoPlayer.Source;
 using AndroidX.Media3.Extractor;
 using AndroidX.Media3.Extractor.TS;
 using AceEngine.App;
+using AceEngine.App.Movies;
 using PUi.Screens;
 
 namespace PAndroid
 {
-    internal sealed class PlayerFactory : IPlayerFactory
+    internal sealed class PlayerFactory : IPlayerFactory, IFilmListener
     {
         private readonly Context _app;
         private readonly VideoFrame _video;
@@ -26,6 +30,8 @@ namespace PAndroid
         {
             _app = applicationContext; _video = video; _focus = focus; _profile = profile; _options = options;
         }
+
+        public Task ListenAsync(string url, long fromMs, Func<long, short[], int, bool> heard, CancellationToken ct) { return FilmEar.ListenAsync(url, fromMs, heard, ct); }
 
         public IPlayerBackend Create()
         {
@@ -45,8 +51,9 @@ namespace PAndroid
     ///    dispositivo no puede decodificar el audio MP2 de este canal") and the log lists the tracks. MP2 audio, which a stick may not decode (Amazon does not list it), is decoded by the app
     ///    itself when the device has no decoder for it (Mp2ExtractorsFactory); a decoder that fails at run time is replaced by that, or the audio is dropped and said so, without stopping the channel.
     ///  - A decoder that cannot start is followed by the next one that can (decoder fallback).
+    ///  - Of a film, the sound and the subtitle inside can be chosen (IFilmTracks). The app draws the texts, so the ones that are pictures are not offered, nor the sounds this device cannot play.
     /// </summary>
-    internal sealed class ExoPlayerBackend : PlayerBackendBase
+    internal sealed class ExoPlayerBackend : PlayerBackendBase, IFilmTracks
     {
         private const int ReadTimeoutMs = 30000, ConnectTimeoutMs = 8000;
         private const int MinBufferMs = 2000, MaxBufferMs = 10000, BufferForPlaybackMs = 1000, BufferForPlaybackAfterRebufferMs = 2000;
@@ -106,6 +113,7 @@ namespace PAndroid
             player.AddListener(_listener);
             player.SetVideoSurfaceView(Video.Surface);
             player.SetMediaItem(MediaItem.FromUri(url));
+            if (!isLive) player.TrackSelectionParameters = player.TrackSelectionParameters.BuildUpon().SetTrackTypeDisabled(C.TrackTypeText, true).Build();   // until one is chosen
             player.PlayWhenReady = true;
             player.Prepare();
             UdpLog.Info(Tag, "ExoPlayer prepare " + url + " (live=" + isLive + ", buffer " + MinBufferMs + "-" + MaxBufferMs + " ms, MP2 " + (_softwareMp2 ? "decoded by the app" : "left to the device") + ")");
@@ -257,6 +265,87 @@ namespace PAndroid
             _trackSummary = StreamNotices.Describe(facts);
             UdpLog.Info(Tag, "tracks: " + _trackSummary);
             foreach (var notice in StreamNotices.Analyze(facts)) Notify(notice);
+            if (!IsLive) FindTracks(tracks);
+        }
+
+        // ================================================================ the sounds and the subtitles of a film
+        private static readonly MediaTrack[] None = new MediaTrack[0];
+        private volatile IReadOnlyList<MediaTrack> _sounds = None, _texts = None;
+        private volatile int _sound = -1, _text = -1;
+        private volatile GrowingSubtitle _said = new GrowingSubtitle();
+        private List<TrackSelectionOverride> _soundChoices = new List<TrackSelectionOverride>(), _textChoices = new List<TrackSelectionOverride>();     // same order as the lists; player thread
+
+        public IReadOnlyList<MediaTrack> Sounds { get { return _sounds; } }
+        public IReadOnlyList<MediaTrack> Texts { get { return _texts; } }
+        public int Sound { get { return _sound; } }
+        public int Text { get { return _text; } }
+        public string TextAt(long ms) { return _text < 0 ? null : _said.At(ms); }
+
+        public void SelectSound(int index)
+        {
+            if (index < 0 || index >= _sounds.Count || index == _sound) return;
+            _sound = index;
+            PlayerThread.Post(() => { _audioDropped = false; Choose(C.TrackTypeAudio, _soundChoices, index); });
+        }
+
+        public void SelectText(int index)
+        {
+            if (index >= _texts.Count || index == _text) return;
+            _said = new GrowingSubtitle(); _text = Math.Max(-1, index);
+            PlayerThread.Post(() => Choose(C.TrackTypeText, _textChoices, index));
+        }
+
+        private void Choose(int type, List<TrackSelectionOverride> choices, int index)
+        {
+            var p = _player;
+            if (IsDisposed || p == null || index >= choices.Count) return;
+            string what = (type == C.TrackTypeAudio ? "sound " : "subtitle ") + index;
+            try
+            {
+                var b = p.TrackSelectionParameters.BuildUpon().SetTrackTypeDisabled(type, index < 0);
+                if (index >= 0) b.SetOverrideForType(choices[index]);
+                p.TrackSelectionParameters = b.Build();
+                UdpLog.Info(Tag, what + " chosen");
+            }
+            catch (Exception ex) { UdpLog.Warn(Tag, what + " cannot be chosen: " + ex.GetType().Name + " " + ex.Message); }
+        }
+
+        private void FindTracks(Tracks tracks)
+        {
+            var sounds = new List<MediaTrack>(); var texts = new List<MediaTrack>();
+            var soundChoices = new List<TrackSelectionOverride>(); var textChoices = new List<TrackSelectionOverride>();
+            int playing = -1;
+            for (int i = 0, n = tracks.Groups.Size(); i < n; i++)
+            {
+                var g = tracks.Groups.Get(i).JavaCast<Tracks.Group>();
+                bool sound = g.Type == C.TrackTypeAudio;
+                if (!sound && g.Type != C.TrackTypeText) continue;
+                for (int t = 0; t < g.Length; t++)
+                {
+                    var f = g.GetTrackFormat(t);
+                    if (f == null || !g.IsTrackSupported(t) || !sound && FilmTracks.IsPicture(f.SampleMimeType, f.Codecs)) continue;
+                    var into = sound ? sounds : texts;
+                    if (sound && g.IsTrackSelected(t)) playing = into.Count;
+                    into.Add(new MediaTrack { Index = into.Count, Language = Languages.Short(f.Language), Title = FilmTracks.Title(f.Label), Channels = sound ? Math.Max(0, f.ChannelCount) : 0 });
+                    (sound ? soundChoices : textChoices).Add(new TrackSelectionOverride(g.MediaTrackGroup, t));
+                }
+            }
+            _soundChoices = soundChoices; _textChoices = textChoices; _sounds = sounds; _texts = texts;
+            if (playing >= 0) _sound = playing;
+            UdpLog.Info(Tag, sounds.Count + " sounds (" + _sound + "), " + texts.Count + " subtitles (" + _text + ")");
+        }
+
+        /// <summary>What is on screen from now on. It does not say until when: the next call does.</summary>
+        private void OnCues(CueGroup group)
+        {
+            if (IsDisposed || IsLive || _text < 0 || group == null) return;
+            var lines = new List<string>();
+            for (int i = 0, n = group.Cues.Size(); i < n; i++)
+            {
+                var text = group.Cues.Get(i).JavaCast<Cue>().Text;
+                if (text != null) lines.Add(text.ToString());
+            }
+            _said.Show(group.PresentationTimeUs / 1000, string.Join("\n", lines));
         }
 
         private void OnFirstFrame()
@@ -275,8 +364,9 @@ namespace PAndroid
             SetVideoAspect(w * ratio / h);
         }
 
-        private void OnDiscontinuity(int reason)
+        private void OnDiscontinuity(PlayerPositionInfo from, int reason)
         {
+            if (from != null && !IsLive) _said.Show(from.PositionMs, "");               // what was on screen ended where the jump began
             if (reason == DiscontinuityReasonSeek && _player != null && _player.PlaybackState == StateReady) SeekDone();
         }
 
@@ -291,7 +381,8 @@ namespace PAndroid
             public void OnRenderedFirstFrame() { Guard(_b.OnFirstFrame); }
             public void OnTracksChanged(Tracks tracks) { Guard(() => _b.OnTracks(tracks)); }
             public void OnVideoSizeChanged(VideoSize videoSize) { Guard(() => _b.OnVideoSize(videoSize)); }
-            public void OnPositionDiscontinuity(PlayerPositionInfo oldPosition, PlayerPositionInfo newPosition, int reason) { Guard(() => _b.OnDiscontinuity(reason)); }
+            public void OnPositionDiscontinuity(PlayerPositionInfo oldPosition, PlayerPositionInfo newPosition, int reason) { Guard(() => _b.OnDiscontinuity(oldPosition, reason)); }
+            public void OnCues(CueGroup cueGroup) { Guard(() => _b.OnCues(cueGroup)); }
 
             private static void Guard(Action a)
             {

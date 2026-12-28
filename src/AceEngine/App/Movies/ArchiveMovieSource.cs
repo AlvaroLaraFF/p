@@ -48,8 +48,23 @@ namespace AceEngine.App.Movies
         {
             var q = BuildQuery(query);
             if (q == null || query.Season.HasValue || query.Episode.HasValue) return new MovieItem[0];           // only films
+            return await AskAsync(q, max, 1, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>The most downloaded ones, by pages (the first is 1).</summary>
+        internal Task<IReadOnlyList<MovieItem>> PopularAsync(int max, int page, CancellationToken ct) { return AskAsync(Filter, max, page, ct); }
+
+        /// <summary>The picture of an item: a frame of the film or, with luck, its poster.</summary>
+        internal async Task<byte[]> GetImageAsync(string id, CancellationToken ct)
+        {
+            if (!ValidId(id)) return null;
+            return await RemoteHttp.GetBytesAsync(_http, new Uri(_base, "services/img/" + id), TmdbClient.MaxImage, HttpTimeout, 3, "image/*", ct).ConfigureAwait(false);
+        }
+
+        private async Task<IReadOnlyList<MovieItem>> AskAsync(string q, int max, int page, CancellationToken ct)
+        {
             var uri = new Uri(_base, "advancedsearch.php?q=" + Uri.EscapeDataString(q) + "&fl[]=identifier&fl[]=title&fl[]=year&fl[]=description&sort[]=" + Uri.EscapeDataString("downloads desc")
-                + "&rows=" + max.ToString(CultureInfo.InvariantCulture) + "&output=json");
+                + "&rows=" + max.ToString(CultureInfo.InvariantCulture) + (page > 1 ? "&page=" + page.ToString(CultureInfo.InvariantCulture) : "") + "&output=json");
             var o = await GetJsonAsync(uri, ct).ConfigureAwait(false);
             var resp = MiniJson.GetObject(o, "response");
             var docs = resp == null ? null : MiniJson.GetArray(resp, "docs");
@@ -89,7 +104,7 @@ namespace AceEngine.App.Movies
                 res.Add(new MovieRelease
                 {
                     Link = link, FilePath = name, Container = MimeTypes.GetExtension(name).ToLowerInvariant(), Quality = MovieText.Quality(w, h),
-                    SizeBytes = size > 0 ? size : (long?)null, Source = Name
+                    SizeBytes = size > 0 ? size : (long?)null, Source = Name, Traits = ReleaseTraits.In(name.Substring(name.LastIndexOf('/') + 1))
                 });
             }
             return res;

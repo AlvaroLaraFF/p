@@ -31,7 +31,9 @@ namespace PUi.Screens
         /// <summary>The channel is being sent: the screen shows the sending state and plays nothing (for the tests).</summary>
         public bool CastMode { get { return _castMode; } }
 
-        private bool CastActiveNow { get { return _ctx != null && _ctx.Compact && _ctx.Cast.IsAvailable && _ctx.CastUi.IsCasting; } }
+        /// <summary>"Enviar a la tele" sends channels: a film has no button for it.</summary>
+        private bool CastAvailable { get { return _ctx.Cast.IsAvailable && !_pc.IsMovie; } }
+        private bool CastActiveNow { get { return _ctx != null && _ctx.Compact && CastAvailable && _ctx.CastUi.IsCasting; } }
 
         // ---------------------------------------------------------------- what the cast interface asks of the player
         Channel ICastLocalPlayer.Channel { get { return _pc.Current; } }
@@ -42,7 +44,7 @@ namespace PUi.Screens
 
         private void RegisterCastLocal()
         {
-            if (_ctx != null && _ctx.Compact && _ctx.Cast.IsAvailable) _ctx.CastUi.Local = this;
+            if (_ctx != null && _ctx.Compact && CastAvailable) _ctx.CastUi.Local = this;
         }
 
         private void UnregisterCastLocal()
@@ -81,7 +83,7 @@ namespace PUi.Screens
 
         private void UpdateCast(double now)
         {
-            if (_ctx == null || !_ctx.Cast.IsAvailable)
+            if (_ctx == null || !CastAvailable)
             {
                 if (_castMode) { _castMode = false; _castRelease = null; if (!_dead && _pc.Current != null) StartChannel(); }
                 return;

@@ -41,7 +41,7 @@ namespace PUi.Tests
             // the three sections: a bar along the bottom, centered, under everything else
             var nav = Enumerable.Range(0, 3).Select(i => Target(r, "rail" + i)).ToList();
             Assert.Equal(nav[0].Rect.Top, nav[2].Rect.Top);
-            Assert.True(nav[0].Rect.Left < nav[1].Rect.Left && nav[1].Rect.Left < nav[2].Rect.Left);
+            for (int i = 1; i < 3; i++) Assert.True(nav[i - 1].Rect.Right < nav[i].Rect.Left);
             Assert.Equal(64f, nav[0].Rect.Width, 1); Assert.Equal(48f, nav[0].Rect.Height, 1);
             Assert.True(nav[0].Rect.Top > cats.Max(t => t.Rect.Bottom));
             Assert.Equal(st.W / 2, (nav[0].Rect.Left + nav[2].Rect.Right) / 2, 1);
@@ -64,7 +64,7 @@ namespace PUi.Tests
             Assert.Equal(4, Group(l, "recents").Count(t => t.Rect.Right <= 1280));
             var rail = Enumerable.Range(0, 3).Select(i => Target(l, "rail" + i)).ToList();
             Assert.Equal(rail[0].Rect.Left, rail[2].Rect.Left);                              // one above the other
-            Assert.True(rail[0].Rect.Top < rail[1].Rect.Top && rail[1].Rect.Top < rail[2].Rect.Top);
+            for (int i = 1; i < 3; i++) Assert.True(rail[i - 1].Rect.Bottom < rail[i].Rect.Top);
             Assert.True(rail.All(t => t.Rect.Right < cats.Min(c => c.Rect.Left)));           // left of the content
             Assert.Equal(60f, rail[0].Rect.Width, 1);
         }
@@ -98,7 +98,11 @@ namespace PUi.Tests
             foreach (var device in new[] { Device.Phone, Device.TabletPortrait, Device.Tablet })
             {
                 var r = TouchRig.Phone(null, device);
-                TapOn(r, "rail1"); Assert.IsType<SearchScreen>(r.App.Current);
+                TapOn(r, "search"); Assert.IsType<SearchScreen>(r.App.Current);
+                TapOn(r, "back"); Assert.IsType<MainScreen>(r.App.Current);
+                TapOn(r, "rail1"); Assert.IsType<CatalogScreen>(r.App.Current);
+                TapOn(r, "search"); Assert.IsType<MoviesScreen>(r.App.Current);
+                TapOn(r, "rail1"); Assert.IsType<CatalogScreen>(r.App.Current);          // the section of a subpage takes it back to its home
                 TapOn(r, "rail2"); Assert.IsType<SettingsScreen>(r.App.Current);
                 TapOn(r, "rail0"); Assert.IsType<MainScreen>(r.App.Current);
             }
@@ -155,7 +159,7 @@ namespace PUi.Tests
         public void TheSearchFieldStaysAtTheTopWhileTheResultsScrollUnderIt()
         {
             var r = TouchRig.Phone(rig => { for (int i = 0; i < 40; i++) rig.Catalog.Add("Liga extra " + i, "Liga canal " + i); rig.Checker.Default = AceEngine.Probe.LinkState.Good; }, Device.Phone);
-            r.App.GoSection(Section.Search); r.Advance(r.Now + 0.5);
+            r.App.Push(new SearchScreen()); r.Advance(r.Now + 0.5);
             r.Platform.Type("liga"); r.Advance(r.Now + 0.8);
             var search = (SearchScreen)r.App.Current;
             var field = Target(r, "field");
@@ -216,7 +220,7 @@ namespace PUi.Tests
         public void TurningATabletKeepsTheSearchAndTheSettingsPage()
         {
             var r = TouchRig.Phone(rig => rig.Checker.Default = AceEngine.Probe.LinkState.Good, Device.Tablet);
-            r.App.GoSection(Section.Search); r.Advance(r.Now + 0.5);
+            r.App.Push(new SearchScreen()); r.Advance(r.Now + 0.5);
             r.Platform.Type("liga"); r.Advance(r.Now + 0.8);
             string d = r.App.Describe();
             r.Platform.ChangeScreen(1600, 2560, new ScreenInsets(0, 48, 0, 32)); r.Advance(r.Now + 0.6);

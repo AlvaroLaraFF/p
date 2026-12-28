@@ -150,7 +150,7 @@ namespace PUi.Tests
             r.Advance(r.Now + 0.1);
             r.Platform.Touch(PointerAction.Up, m.ToLogicalX(px), m.ToLogicalY(py), 0, r.Now);
             r.Advance(r.Now + 0.4);
-            Assert.IsType<SearchScreen>(r.App.Current);
+            Assert.IsType<CatalogScreen>(r.App.Current);
         }
 
         [Fact]

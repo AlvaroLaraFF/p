@@ -71,10 +71,14 @@ namespace AceEngine.P2P
         /// <summary>Maximum connected peers (40 on the TV; the original uses 50 in VOD).</summary>
         public int MaxPeers = 40;
 
-        /// <summary>Simultaneous outgoing handshakes (MAX_INCOMPLETE = 32).</summary>
-        public int MaxPendingConnects = 32;
+        /// <summary>
+        /// Simultaneous outgoing attempts, apart from the connected ones (the original: 32, within its maximum of peers). Of each seven addresses of a swarm one answers: with few attempts, and long,
+        /// the ones that never will keep the good ones waiting.
+        /// </summary>
+        public int MaxPendingConnects = 80;
 
-        public TimeSpan ConnectTimeout = TimeSpan.FromSeconds(8);
+        /// <summary>Two retries of the system (1 s and 3 s) fit in it. The original waits for 8 s.</summary>
+        public TimeSpan ConnectTimeout = TimeSpan.FromSeconds(4);
         public TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(15);
 
         /// <summary>If nothing is received in this time the peer is closed (timeout=300 s).</summary>
@@ -116,6 +120,9 @@ namespace AceEngine.P2P
 
         /// <summary>Bytes kept behind the playback position (re-reading headers, the player's second connection).</summary>
         public long KeepBehindBytes = 8L * 1024 * 1024;
+
+        /// <summary>How much of the beginning and of the end of the file stays in memory once downloaded: its index is there, and whoever opens it again halfway through (the player after a cut, the one that listens for the subtitles) needs it. 0 = only the piece at the end.</summary>
+        public long KeepEndsBytes = 0;
 
         /// <summary>Assumed bitrate when the torrent does not say (bytes/s). Window and prebuffer sizes derive from it.</summary>
         public long AssumedBitrateBytesPerSec = 1024 * 1024;
@@ -165,6 +172,8 @@ namespace AceEngine.P2P
 
         /// <summary>Hosts allowed as web seeds even if they are on the local network (the user's own servers). Any other local address is rejected.</summary>
         public ISet<string> TrustedWebSeedHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>The same for the ones that are not known when the engine starts (they come from a directory of the user). Called from any thread.</summary>
+        public Func<string, bool> IsTrustedWebSeedHost;
 
         // ---------- Upload ----------
 

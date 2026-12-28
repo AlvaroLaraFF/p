@@ -67,7 +67,7 @@ namespace AceEngine.Tests.App
 
         private static TvRuntime Runtime(PlatformHooks hooks, string dir)
         {
-            var cfg = new AppConfig { EnableListener = false, DiagnosticsNetwork = false };
+            var cfg = new AppConfig { EnableListener = false, DiagnosticsNetwork = false, Macedonia = false };
             // no UPnP and no central search: the test must not touch the network
             UserSettingsStore.InDirectory(dir).Save(new UserSettings { UpnpEnabled = false, AceSearchEnabled = false });
             return TvServicesFactory.Create(cfg, dir, hooks, null);

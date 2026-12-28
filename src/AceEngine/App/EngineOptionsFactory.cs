@@ -13,6 +13,7 @@ namespace AceEngine.App
         {
             var o = new EngineOptions();
             o.MaxBufferBytes = cfg.VodBufferMiB * 1024L * 1024;
+            if (cfg.VodBufferMiB >= 128) { o.KeepEndsBytes = 8L * 1024 * 1024; o.BufferSlackBytes += 2 * o.KeepEndsBytes; }                   // where there is room (not on the TV)
             o.Live.MaxBufferBytes = cfg.LiveBufferMiB * 1024L * 1024;
             o.Live.TimeshiftBytes = Math.Max(0, cfg.LiveTimeshiftMiB) * 1024L * 1024;          // live with memory: pause, rewind and LIVE (0 = no memory)
             o.EnableListener = cfg.EnableListener;

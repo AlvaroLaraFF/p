@@ -230,7 +230,15 @@ namespace PTizen.Platform
         }
 
         public void Stop() { if (_animator != IntPtr.Zero) { EcoreAnimator.RemoveAnimator(_animator); _animator = IntPtr.Zero; } }
-        public void Pause(bool p) { _paused = p; }
+        /// <summary>In the background it is not called at all: the television would wake it up on every frame for nothing.</summary>
+        public void Pause(bool p)
+        {
+            if (_paused == p) return;
+            _paused = p; _lastTick = _lastCb = 0;
+            if (p) { _wasOn = _animator != IntPtr.Zero; Stop(); }
+            else if (_wasOn) { _redraw = true; Start(); }
+        }
+        private bool _wasOn;
 
         /// <summary>Runs 'action' within the next frame, with the GL context active (to dump the surface to PNG).</summary>
         public void AfterNextFrame(Action action) { _oneShot = action; _redraw = true; }

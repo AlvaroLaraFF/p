@@ -12,13 +12,13 @@ using SkiaSharp;
 namespace PUi.Screens
 {
     /// <summary>
-    /// Base of the screens with a side menu (TV, Category, Search, Settings): background with lights and parallax, icon menu, focus with fluid border,
+    /// Base of the screens with a side menu (TV, films, their searches, Settings): background with lights and parallax, icon menu, focus with fluid border,
     /// scrolling and key dispatch. Left goes to the menu; Back leaves the subscreen, or the app from TV.
     /// </summary>
     public abstract partial class SectionScreen : IScreen
     {
         protected UiContext Ctx;
-        protected readonly Focusable[] RailItems = new Focusable[3];
+        protected readonly Focusable[] RailItems = new Focusable[CompactStyle.Sections];
         protected readonly List<Focusable> Content = new List<Focusable>();
         protected Focusable Focused;
         protected bool RailFocused;
@@ -33,15 +33,14 @@ namespace PUi.Screens
 
         public abstract Section Section { get; }
         public abstract string Name { get; }
-        /// <summary>true on the section's root screens (TV, Search, Settings): Back from them leaves the section/app.</summary>
+        /// <summary>true on the section's root screens (TV, films, Settings): Back from them leaves the section/app.</summary>
         public virtual bool IsRoot { get { return true; } }
         public virtual bool WindowOpaque { get { return true; } }
 
         protected SectionScreen()
         {
-            float[] y = { 159, 249, 339 };
-            for (int i = 0; i < 3; i++)
-                RailItems[i] = new Focusable { Id = "rail" + i, Group = "rail", R = new SKRect(60, y[i], 132, y[i] + 72), FocusScale = 1f, Tag = (Section)i };
+            for (int i = 0; i < RailItems.Length; i++)
+                RailItems[i] = new Focusable { Id = "rail" + i, Group = "rail", R = new SKRect(60, 159 + 90 * i, 132, 159 + 90 * i + 72), FocusScale = 1f, Tag = (Section)i };
         }
 
         // ---------------------------------------------------------------- lifecycle
@@ -78,6 +77,7 @@ namespace PUi.Screens
             Focused = f;
             f.SetFocused(!Quiet, now, instant);
             bool rail = f.Group == "rail";
+            if (f == Magnifier && !RailFocused) _belowMagnifier = _lastContentFocus;
             RailFocused = rail;
             if (!rail) _lastContentFocus = f;
             // parallax: the background moves opposite to the focus
@@ -155,7 +155,7 @@ namespace PUi.Screens
                     switch (key.Key)
                     {
                         case UiKey.Left: if (idx > 0) SetFocus(RailItems[idx - 1], now); return;
-                        case UiKey.Right: if (idx < 2) SetFocus(RailItems[idx + 1], now); return;
+                        case UiKey.Right: if (idx < RailItems.Length - 1) SetFocus(RailItems[idx + 1], now); return;
                         case UiKey.Up: FocusContent(now); return;
                         case UiKey.Ok: Ctx.Nav.GoSection((Section)idx); return;
                         case UiKey.Back: GoBack(); return;
@@ -165,7 +165,7 @@ namespace PUi.Screens
                 switch (key.Key)
                 {
                     case UiKey.Up: if (idx > 0) SetFocus(RailItems[idx - 1], now); return;
-                    case UiKey.Down: if (idx < 2) SetFocus(RailItems[idx + 1], now); return;
+                    case UiKey.Down: if (idx < RailItems.Length - 1) SetFocus(RailItems[idx + 1], now); return;
                     case UiKey.Right: FocusContent(now); return;
                     case UiKey.Ok: Ctx.Nav.GoSection((Section)idx); return;
                     case UiKey.Back: GoBack(); return;
@@ -180,13 +180,14 @@ namespace PUi.Screens
                 Ctx.Nav.Invalidate();
                 return;
             }
-            if (HandleKey(key, now)) return;
+            if (HandleMagnifier(key.Key, now) || HandleKey(key, now)) return;
             switch (key.Key)
             {
                 case UiKey.Up: case UiKey.Down: case UiKey.Left: case UiKey.Right:
                     {
                         var next = Spatial.Find(Content, Focused, key.Key);
                         if (next != null) SetFocus(next, now);
+                        else if (key.Key == UiKey.Up && Content.Contains(Magnifier)) SetFocus(Magnifier, now);
                         else if (key.Key == UiKey.Left && !BottomBar) FocusRail(now);
                         else if (key.Key == UiKey.Down && BottomBar) FocusRail(now);
                         else OnEdge(key.Key, now);
@@ -252,6 +253,7 @@ namespace PUi.Screens
         public void Draw(SKCanvas c, double now)
         {
             Ctx.DrawBackdrop(c, now);
+            DrawBehind(c, now);
             if (Ctx.Compact)
             {
                 var m = Ctx.Style.Main;
@@ -293,6 +295,8 @@ namespace PUi.Screens
         }
 
         protected abstract void DrawContent(SKCanvas c, double now);
+        /// <summary>Between the background and everything else, over the whole canvas (the picture of a film).</summary>
+        protected virtual void DrawBehind(SKCanvas c, double now) { }
 
         // ---------------------------------------------------------------- side menu
         private void DrawRail(SKCanvas c, double now)
@@ -301,7 +305,7 @@ namespace PUi.Screens
             var bounds = new SKRect(36, 36, 156, 1044);
             var img = Ctx.Sprites.Get("rail|" + (int)Section, bounds, Ctx.K, cv => DrawRailStatic(cv));
             gx.DrawImage(c, img, bounds);
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < RailItems.Length; i++)
             {
                 var it = RailItems[i];
                 float f = it.Focus.Value(now), ring = it.Ring.Value(now);
@@ -315,7 +319,7 @@ namespace PUi.Screens
             }
         }
 
-        private static Icon RailIcon(int i) { return i == 0 ? Icons.Tv : i == 1 ? Icons.Search : Icons.Sliders; }
+        private static Icon RailIcon(int i) { return i == (int)Section.Tv ? Icons.Tv : i == (int)Section.Movies ? Icons.Film : Icons.Sliders; }
 
         private void DrawRailStatic(SKCanvas c)
         {
@@ -337,7 +341,7 @@ namespace PUi.Screens
                 gx.DrawText(c, "P", lx, 105, 26, 800, Tokens.Text, -1.04f);
                 gx.DrawText(c, "!", lx + wP, 105, 26, 800, Tokens.Accent, -1.04f);
             }
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < RailItems.Length; i++)
             {
                 var it = RailItems[i];
                 bool active = i == (int)Section;

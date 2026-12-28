@@ -51,7 +51,16 @@ namespace AceEngine.Tests.Timeshift
     /// </summary>
     internal sealed class TsClient : IDisposable
     {
-        private readonly HttpClient _http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        /// <summary>With a small receive buffer: the system grows it up to several MB, which is more than a whole pause of these tests, and then a client that does not read is never seen to stop.</summary>
+        private readonly HttpClient _http = new HttpClient(new SocketsHttpHandler
+        {
+            ConnectCallback = async (c, ct) =>
+            {
+                var socket = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true, ReceiveBufferSize = 128 * 1024 };
+                try { await socket.ConnectAsync(c.DnsEndPoint, ct); return new System.Net.Sockets.NetworkStream(socket, true); }
+                catch { socket.Dispose(); throw; }
+            }
+        }) { Timeout = Timeout.InfiniteTimeSpan };
         private HttpResponseMessage _resp;
         private System.IO.Stream _stream;
         private readonly byte[] _buf = new byte[32 * 1024];

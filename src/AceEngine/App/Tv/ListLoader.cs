@@ -56,7 +56,8 @@ namespace AceEngine.App.Tv
             switch (InputClassifier.Classify(source.Code, out normalized))
             {
                 case InputKind.M3uUrl:
-                    return LinkList.Dedupe(await M3uParser.LoadAsync(normalized, Http(), ct).ConfigureAwait(false));
+                    var entries = LinkList.Dedupe(await M3uParser.LoadAsync(normalized, Http(), ct).ConfigureAwait(false));
+                    return source.Language.Length > 0 ? PublicLists.Arrange(entries, source.Language) : entries;
                 case InputKind.Code:
                     var client = new MyLinksPasteClient(new DnsTxtClient(_dns, Http()));
                     var tree = await client.FetchAsync(normalized, ct).ConfigureAwait(false);

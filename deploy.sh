@@ -45,6 +45,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Hides the values of the keys (tmdbKey, openSubtitlesKey...) when showing a configuration.
+mask_keys() { sed -E 's/("[A-Za-z]*Key": *")[^"]+/\1***/g' "$1"; }
+
 SERIAL="$TV_IP:$SDB_PORT"
 export PATH="$DOTNET_DIR:$PATH" DOTNET_ROOT="$DOTNET_DIR" DOTNET_CLI_TELEMETRY_OPTOUT=1
 
@@ -85,7 +88,7 @@ elif pc_ip:
     log.setdefault("enabled", True); log.setdefault("host", pc_ip); log.setdefault("port", int(port))
 print(json.dumps(cfg))
 PY
-  echo "== 3b/5 Test configuration -> $DEV_CONFIG_PATH: $(cat "$TMPCFG")"
+  echo "== 3b/5 Test configuration -> $DEV_CONFIG_PATH: $(mask_keys "$TMPCFG")"
   "$SDB" -s "$SERIAL" push "$TMPCFG" "$DEV_CONFIG_PATH" | tail -1
   rm -f "$TMPCFG"
 fi

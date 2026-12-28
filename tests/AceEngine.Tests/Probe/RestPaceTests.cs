@@ -70,6 +70,25 @@ namespace AceEngine.Tests.Probe
         }
 
         [Fact]
+        public async Task AfterALongRestNothingIsCheckedUntilSomebodyComesBack()
+        {
+            var fp = Prober(o => { o.IdleStopAfter = TimeSpan.FromSeconds(1); o.IdleRetryPause = TimeSpan.FromMilliseconds(50); });
+            using (var s = new ProbeScheduler(fp, fp.Options))
+            {
+                s.Start(Entries(8));
+                await s.WaitFirstCycleAsync(Tok());
+                s.SetResting(true);
+                await Task.Delay(3500);                                                   // the limit, and what had already started
+                int c0 = fp.VerifyCalls;
+                await Task.Delay(2000);
+                Assert.Equal(c0, fp.VerifyCalls);
+                s.SetResting(false);
+                await Task.Delay(2500);
+                Assert.True(fp.VerifyCalls - c0 >= 4, "it goes on where it was: " + (fp.VerifyCalls - c0));
+            }
+        }
+
+        [Fact]
         public async Task TheFirstPassIsNotSlowedDownByRest()
         {
             var fp = Prober();

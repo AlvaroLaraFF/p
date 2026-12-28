@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AceEngine.Util;
 
 namespace AceEngine.App
@@ -9,6 +10,8 @@ namespace AceEngine.App
     {
         public string Code = "";
         public string Name = "";
+        /// <summary>All its channels are in this language and have the categories of PublicLists; empty = it is worked out channel by channel.</summary>
+        internal string Language = "";
         public ListSource() { }
         public ListSource(string code, string name = "") { Code = code; Name = name; }
     }
@@ -18,6 +21,8 @@ namespace AceEngine.App
     {
         public string Name = "";
         public string Url = "";
+        /// <summary>IPs of the server, all of them asked (ServerDirectory). Empty = by its name.</summary>
+        public IReadOnlyList<string> Ips = new string[0];
     }
 
     /// <summary>A movie server of the user: address (IP:port or URL) and a name for the interface.</summary>
@@ -37,7 +42,6 @@ namespace AceEngine.App
         public const int MaxConfigBytes = 64 * 1024;
         public const int MaxLists = 12;
         public const int MaxProviders = 8;
-        public const int MaxMovieServers = 20;
 
         // ---------- UDP log (dlog is blocked on the TV) ----------
         public bool LogEnabled = false;
@@ -53,10 +57,26 @@ namespace AceEngine.App
         public readonly List<SearchProviderConfig> SearchProviders = new List<SearchProviderConfig>();
 
         // ---------- Movies ----------
-        /// <summary>The user's movie servers ("movieServers"): all of them are asked at once. See AceEngine.App.Movies.ServerMovieSource.</summary>
+        /// <summary>The user's movie servers ("movieServers"), as many as wanted. See AceEngine.App.Movies.ServerMovieSource.</summary>
         public readonly List<MovieServerConfig> MovieServers = new List<MovieServerConfig>();
+        /// <summary>Address of a list with more servers of the user, of films and of channels ("serverDirectory"). Empty = none. See AceEngine.App.Movies.ServerDirectory.</summary>
+        public string ServerDirectory = "";
+        /// <summary>Also search the torrent and IPTV sites that the app finds by itself ("macedonia"). See MacedoniaStore.</summary>
+        public bool Macedonia = true;
+        /// <summary>How many of them are visited at once to make their list ("macedoniaAtOnce"); 0 = by the cores, for a computer. With 100, an Android TV of four cores used three of them and 600 MB, and the interface fell to 4 frames per second.</summary>
+        public int MacedoniaAtOnce = 8;
+        /// <summary>The open channels in Spanish that come with the app (PublicLists).</summary>
+        public bool PublicChannels = true;
         /// <summary>Also search the free films of the Internet Archive ("movieArchive").</summary>
         public bool MovieArchive = true;
+        /// <summary>The user's own TMDB key ("tmdbKey": API key or read access token), for posters and synopses. Empty = without them. It is a secret: it never goes to the log (see ToJson).</summary>
+        public string TmdbKey = "";
+        /// <summary>The user's own opensubtitles.com key ("openSubtitlesKey"). Not needed: only for what the public add-on does not have. As secret as the other one.</summary>
+        public string OpenSubtitlesKey = "";
+        /// <summary>Where the app gets the two keys by itself ("keysUrl", https): see AppKeys. Whoever has the address has the keys: it is as secret as them.</summary>
+        public string KeysUrl = "";
+        /// <summary>Languages of the subtitles, the preferred one first ("subtitleLanguages": ["es", "en"]).</summary>
+        public readonly List<string> SubtitleLanguages = new List<string> { "es", "en" };
 
         // ---------- Standalone test mode ----------
         /// <summary>If not empty, the app starts playing this link directly (content_id, acestream://, magnet...).</summary>
@@ -198,7 +218,6 @@ namespace AceEngine.App
                 MovieServers.Clear();
                 foreach (var m in movies)
                 {
-                    if (MovieServers.Count >= MaxMovieServers) break;
                     var md = MiniJson.AsObject(m);
                     string url = md != null ? MiniJson.GetString(md, "url") : m as string;
                     Uri parsed;
@@ -206,7 +225,19 @@ namespace AceEngine.App
                     MovieServers.Add(new MovieServerConfig { Name = Clip((md != null ? MiniJson.GetString(md, "name") : null) ?? "", 100), Url = url.Trim() });
                 }
             }
+            Uri dir;
+            if ((s = MiniJson.GetString(o, "serverDirectory")) != null) { s = s.Trim(); if (s.Length == 0 || Movies.ServerMovieSource.TryParseAddress(s, out dir)) ServerDirectory = s; }
+            if ((b = MiniJson.GetBool(o, "macedonia")).HasValue) Macedonia = b.Value;
+            if ((l = MiniJson.GetLong(o, "macedoniaAtOnce")).HasValue) MacedoniaAtOnce = (int)Math.Max(0, Math.Min(l.Value, 300));
+            if ((b = MiniJson.GetBool(o, "publicChannels")).HasValue) PublicChannels = b.Value;
             if ((b = MiniJson.GetBool(o, "movieArchive")).HasValue) MovieArchive = b.Value;
+            if ((s = MiniJson.GetString(o, "tmdbKey")) != null) { s = s.Trim(); if (s.Length == 0 || Movies.TmdbClient.IsKey(s)) TmdbKey = s; }
+            Uri keys;
+            if ((s = MiniJson.GetString(o, "keysUrl")) != null) { s = s.Trim(); if (s.Length == 0 || s.Length <= 500 && Uri.TryCreate(s, UriKind.Absolute, out keys) && keys.Scheme == Uri.UriSchemeHttps) KeysUrl = s; }
+            if ((s = MiniJson.GetString(o, "openSubtitlesKey")) != null) { s = s.Trim(); if (s.Length == 0 || Movies.TmdbClient.IsKey(s)) OpenSubtitlesKey = s; }
+            var langs = (MiniJson.GetArray(o, "subtitleLanguages") ?? new List<object>()).OfType<string>().Select(x => x.Trim().ToLowerInvariant())
+                .Where(x => x.Length >= 2 && x.Length <= 5 && x.All(c => c >= 'a' && c <= 'z' || c == '-')).Distinct().Take(5).ToList();
+            if (langs.Count > 0) { SubtitleLanguages.Clear(); SubtitleLanguages.AddRange(langs); }
             var plat = MiniJson.GetObject(o, "platform");
             if (plat != null)
                 foreach (var kv in plat)
@@ -230,6 +261,7 @@ namespace AceEngine.App
 
         private static string Clip(string s, int max) { return s.Length <= max ? s : s.Substring(0, max); }
 
+        /// <summary>For the log: the secrets are masked, so it is not a way of saving the configuration.</summary>
         public string ToJson()
         {
             var lists = new List<object>();
@@ -241,7 +273,8 @@ namespace AceEngine.App
             var o = new Dictionary<string, object>
             {
                 { "log", new Dictionary<string, object> { { "enabled", LogEnabled }, { "host", LogHost }, { "port", (long)LogPort }, { "level", LogLevel } } },
-                { "lists", lists }, { "searchProviders", provs }, { "movieServers", movies }, { "movieArchive", MovieArchive },
+                { "lists", lists }, { "searchProviders", provs }, { "movieServers", movies }, { "serverDirectory", ServerDirectory }, { "macedonia", Macedonia }, { "macedoniaAtOnce", (long)MacedoniaAtOnce }, { "publicChannels", PublicChannels }, { "movieArchive", MovieArchive }, { "tmdbKey", TmdbKey.Length > 0 ? "***" : "" },
+                { "keysUrl", KeysUrl.Length > 0 ? "***" : "" }, { "openSubtitlesKey", OpenSubtitlesKey.Length > 0 ? "***" : "" }, { "subtitleLanguages", SubtitleLanguages.Cast<object>().ToList() },
                 { "autoPlay", AutoPlay }, { "autoPlayName", AutoPlayName }, { "autoPlaySeconds", (long)AutoPlaySeconds }, { "autoPlayExit", AutoPlayExit },
                 { "diagnosticsNetwork", DiagnosticsNetwork }, { "statsIntervalSeconds", (long)StatsIntervalSeconds }, { "keyScript", KeyScript }, { "uiDemo", UiDemo }, { "glSync", GlSync }, { "spriteBudgetMs", (long)SpriteBudgetMs }, { "gpuWarmup", GpuWarmup }, { "warmer", Warmer }, { "tsService", TsService },
                 { "uploadSlots", (long)UploadSlots }, { "uploadMaxBytesPerSec", UploadMaxBytesPerSec },

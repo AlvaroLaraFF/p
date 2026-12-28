@@ -57,6 +57,28 @@ namespace AceEngine.Tests.Streaming
             return await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
         }
 
+        private sealed class QuietSession : MemorySession, IQuietReads
+        {
+            private readonly LocalFileSession _file;
+            public readonly System.Collections.Generic.List<long> Quiet = new System.Collections.Generic.List<long>();
+            public QuietSession(byte[] data, string file) : base(data) { _file = new LocalFileSession(file); }
+            public IStreamReader OpenQuietReader(long offset) { lock (Quiet) Quiet.Add(offset); return _file.OpenReaderAsync(offset, CancellationToken.None).GetAwaiter().GetResult(); }
+        }
+
+        [Fact]
+        public async Task WhoeverOnlyLooksReadsWithoutBeingThePlayer()
+        {
+            using (var film = new QuietSession(_data, _file))
+            {
+                string url = _server.Register(film);
+                using (var r = await Get(url + (url.Contains("?") ? "&" : "?") + "quiet=1", "bytes=1000-1999"))
+                    Assert.Equal(Sha1(_data, 1000, 1000), Sha1(await r.Content.ReadAsByteArrayAsync(), 0, 1000));
+                Assert.Equal(new long[] { 1000 }, film.Quiet); Assert.Equal(0, film.OpenedReaders);
+                using (var r = await Get(url, "bytes=0-99")) await r.Content.ReadAsByteArrayAsync();
+                Assert.Single(film.Quiet); Assert.Equal(1, film.OpenedReaders);
+            }
+        }
+
         [Fact]
         public void BindsToLoopbackOnADynamicPort()
         {

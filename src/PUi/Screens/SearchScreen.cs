@@ -19,27 +19,25 @@ namespace PUi.Screens
     /// Search (design Search and SearchResults): field with fluid border, recent searches and Explore by kinds; as you type, instant results over the
     /// channels of the lists (and providers if any) with the live ones being checked. Own on-screen keyboard, and the remote's keys type directly.
     /// </summary>
-    public sealed class SearchScreen : SectionScreen
+    public sealed class SearchScreen : QueryScreen
     {
-        private const float FieldY = 96, FieldH = 96, ChipsY = 214, ChipH = 38;
-        private readonly Focusable _field = new Focusable { Id = "field", Group = "field", FocusScale = 1f, R = new SKRect(Tokens.MainLeft, FieldY, Tokens.MainLeft + Tokens.MainWidth, FieldY + FieldH) };
+        private const float ChipsY = 214, ChipH = 38;
         private readonly List<Focusable> _chips = new List<Focusable>();
         private readonly List<Focusable> _tiles = new List<Focusable>();
         private List<string> _chipTexts = new List<string>();
         private IReadOnlyList<ExploreKind> _kinds;
-        private string _query = "";
-        private bool ResultsMode { get { return _query.Length > 0; } }
         private readonly ChannelListModel _model = new ChannelListModel { Top = 236 };
 
         // where things are: the TV's numbers until Layout() puts a phone's or a tablet's
-        private float _fieldY = FieldY, _fieldH = FieldH, _chipsY = ChipsY, _chipH = ChipH, _left = Tokens.MainLeft, _right = Tokens.MainLeft + Tokens.MainWidth, _rowsTop = 236, _chipGap = 12;
+        private float _chipsY = ChipsY, _chipH = ChipH, _rowsTop = 236, _chipGap = 12;
         private int _cols = 4;
         private float _tileH = 80, _tileGapX = 24, _tilePitchY = 104, _gridGap = 56;
-        private float _keyW = 96, _keyH = 68, _keyGap = 10, _kbPad = 28;
         private List<Channel> _results = new List<Channel>();
-        private OnScreenKeyboard _kb;
+        /// <summary>No channel has that name: the way to look for it among the films.</summary>
+        private readonly Focusable _films = new Focusable { Id = "films", Group = "films", FocusScale = 1f };
         private CancellationTokenSource _remoteCts;
-        private readonly Anim _kbAnim = new Anim(0, Bezier.Pop);
+        private string _askedFor;                                // the text for which SearchRemoteAsync has already answered
+        private List<Channel> _fromServers = new List<Channel>(); // and what it answered
         /// <summary>Horizontal shift of the recent searches (up to 10): if they do not fit on one line, the focus slides them.</summary>
         private readonly Anim _chipOff = new Anim(0, Bezier.Pop);
 
@@ -71,19 +69,13 @@ namespace PUi.Screens
         /// <summary>Puts the page's measures where this device wants them: the TV's constants, or the phone's and tablet's (design-movil PhoneSearch).</summary>
         private void Layout()
         {
+            LayoutField();
             if (!Ctx.Compact) return;
             var st = Ctx.Style;
-            _left = st.ListL; _right = st.ListR;
-            _fieldY = st.Phone ? 8 : st.SideRail ? 32 : 16; _fieldH = st.Phone ? 54 : 58;
             _chipH = 44; _chipsY = _fieldY + _fieldH + 16; _chipGap = 8;
             _rowsTop = _fieldY + _fieldH + 14;
             _cols = st.Cols; _tileH = 72; _tileGapX = st.Phone ? 10 : 12; _tilePitchY = _tileH + _tileGapX; _gridGap = 22;
-            _field.R = new SKRect(_left, _fieldY, _right, _fieldY + _fieldH);
             _model.Left = _left; _model.Width = _right - _left; _model.Top = _rowsTop; _model.RowH = CompactCards.RowHeight(st); _model.Gap = CompactCards.RowGap(st);
-            // PUi's own keyboard, for a touch device without a system one: as wide as the keys allow
-            float panelW = Math.Min(st.ListR - st.ListL, st.Phone ? 400 : 640);
-            _keyGap = st.Phone ? 6 : 8; _kbPad = st.Phone ? 12 : 20;
-            _keyW = (panelW - 2 * _kbPad - 9 * _keyGap) / 10f; _keyH = st.Phone ? 44 : 52;
             Scroll.Margin = 12;
         }
 
@@ -95,9 +87,8 @@ namespace PUi.Screens
             Ctx.Nav.Invalidate();
         }
 
-        public override Section Section { get { return Section.Search; } }
+        public override Section Section { get { return Section.Tv; } }
         public override string Name { get { return ResultsMode ? "Search '" + _query + "'" : "Search"; } }
-        public override bool IsRoot { get { return true; } }
 
         protected override void OnEnter(bool first)
         {
@@ -109,17 +100,25 @@ namespace PUi.Screens
             else
             {
                 // the settings (minimum resolution, language) may have changed while this screen was not active
-                if (ResultsMode) { _results = ChannelFilter.Apply(Ctx.Services.Search.Search(_query), Ctx.Services.Settings, true); _model.SetChannels(_results); if (_results.Count > 0) Ctx.Services.Checker.Check(_results); }
+                if (ResultsMode) { _results = ChannelFilter.Apply(Ctx.Services.Search.Search(_query), Ctx.Services.Settings, true); AddFromServers(); _model.SetChannels(_results); if (_results.Count > 0) Ctx.Services.Checker.Check(_results); }
                 Build();
+                StartRemote(_query);
                 MarkDirty();
             }
         }
 
-        public override void Suspend() { base.Suspend(); CloseIme(true, true); }
+        /// <summary>What was being searched for is left: when it arrived it would have its channels checked, with the app in the background.</summary>
+        public override void Suspend() { base.Suspend(); if (_remoteCts != null) _remoteCts.Cancel(); }
+        public override void Resume()
+        {
+            base.Resume();
+            if (_results.Count > 0) Ctx.Services.Checker.Check(_results);
+            StartRemote(_query);
+        }
 
         public override void Leave()
         {
-            CloseIme(true, true);
+            base.Leave();
             Ctx.Services.Checker.StatusChanged -= OnStatus;
             Ctx.Services.Settings.Changed -= MarkDirty;
             if (_remoteCts != null) _remoteCts.Cancel();
@@ -174,8 +173,7 @@ namespace PUi.Screens
             {
                 _model.Top = _rowsTop;
                 _model.Refresh(Ctx.Services.Checker, Ctx.Services.Settings.OnlyLive, Ctx.Now);
-                foreach (var r in _model.Visible) Content.Add(r.Item);
-                Scroll.ContentHeight = _model.ContentBottom;
+                AddRows();
             }
             if (compact) { Scroll.ViewTop = ResultsMode ? _rowsTop : _chipsY; Scroll.ViewBottom = Ctx.Style.Main.Bottom; }
             else { Scroll.ViewTop = Tokens.MainTop; Scroll.ViewBottom = Tokens.H - Tokens.MainBottom; }
@@ -187,15 +185,36 @@ namespace PUi.Screens
             }
         }
 
-        // ---------------------------------------------------------------- query
-        private void SetQuery(string text)
+        private string FilmsText { get { return "Buscar en películas y series"; } }
+        private float FilmsSize { get { return Ctx.Compact ? 15 : 20; } }
+
+        private void AddRows()
         {
-            if (text == _query) return;
-            bool modeChange = (text.Length > 0) != (_query.Length > 0);
-            _query = text;
-            if (_imeBound != null && !_fromIme && text != _imeText) { _imeText = text; _imeBound.SetText(text); }
+            foreach (var r in _model.Visible) Content.Add(r.Item);
+            Scroll.ContentHeight = _model.ContentBottom;
+            if (_results.Count > 0 || _query.Trim().Length < 2 || Ctx.Services.Movies == null) return;
+            float h = Ctx.Compact ? 48 : 60, w = Ctx.Gx.MeasureText(FilmsText, FilmsSize, 700) + 56;
+            _films.R = new SKRect(_left, _rowsTop, _left + w, _rowsTop + h);
+            Content.Add(_films);
+        }
+
+        private void DrawFilms(SKCanvas c, double now)
+        {
+            if (!Content.Contains(_films)) return;
+            Cards.Card(Ctx, c, _films, _films.R.Height / 2, now, "sfilms", 0.08f, Tokens.White(0.14f), 1, 20, 56, (cv, g, r, f) =>
+                g.DrawTextAligned(cv, FilmsText, (r.Left + r.Right) / 2, g.Baseline(r.Top, r.Height, FilmsSize, 700), FilmsSize, 700, Tokens.Text, 0.5f), null);
+        }
+
+        // ---------------------------------------------------------------- query
+        protected override string Placeholder { get { return "Buscar canales"; } }
+        protected override bool FieldBusy { get { return ResultsMode && _model.Total > 0 && _model.Done < _model.Total; } }
+        protected override Focusable FirstResult { get { return Content.FirstOrDefault(f => f.Group == "rows" || f == _films); } }
+        protected override void OnCommit(string query) { Ctx.Services.Search.AddRecentQuery(query); }
+
+        protected override void OnQueryChanged()
+        {
             if (_remoteCts != null) _remoteCts.Cancel();
-            _remoteCts = null;
+            _remoteCts = null; _askedFor = null; _fromServers = new List<Channel>();
             if (_query.Length == 0)
             {
                 Ctx.Services.Checker.Stop();
@@ -217,9 +236,17 @@ namespace PUi.Screens
             StartRemote(_query);
         }
 
+        private bool AddFromServers()
+        {
+            var ids = new HashSet<string>(_results.Select(c => c.Id));
+            var add = ChannelFilter.Apply(_fromServers, Ctx.Services.Settings, true).Where(c => ids.Add(c.Id)).ToList();
+            if (add.Count > 0) _results = _results.Concat(add).ToList();
+            return add.Count > 0;
+        }
+
         private void StartRemote(string q)
         {
-            if (q.Length < 2) return;
+            if (q.Length < 2 || q == _askedFor) return;
             var cts = new CancellationTokenSource(); _remoteCts = cts;
             var ct = cts.Token;
             Task.Run(async () =>
@@ -228,15 +255,13 @@ namespace PUi.Screens
                 {
                     await Task.Delay(450, ct).ConfigureAwait(false);
                     var extra = await Ctx.Services.Search.SearchRemoteAsync(q, ct).ConfigureAwait(false);
-                    if (extra == null || extra.Count == 0 || ct.IsCancellationRequested) return;
-                    extra = ChannelFilter.Apply(extra, Ctx.Services.Settings, true);
+                    if (ct.IsCancellationRequested) return;
+                    extra = extra == null ? new List<Channel>() : ChannelFilter.Apply(extra, Ctx.Services.Settings, true);
                     Ctx.Nav.Post(() =>
                     {
                         if (ct.IsCancellationRequested || q != _query) return;
-                        var ids = new HashSet<string>(_results.Select(c => c.Id));
-                        var add = extra.Where(c => ids.Add(c.Id)).ToList();
-                        if (add.Count == 0) return;
-                        _results = _results.Concat(add).ToList();
+                        _askedFor = q; _fromServers = extra.ToList();
+                        if (!AddFromServers()) return;
                         _model.SetChannels(_results);
                         Ctx.Services.Checker.Check(_results);
                         MarkDirty();
@@ -259,137 +284,16 @@ namespace PUi.Screens
             }
         }
 
-        // ---------------------------------------------------------------- keys
-        protected override bool HandleKey(KeyPress key, double now)
-        {
-            if (_imeBound != null)
-            {
-                // the system keyboard is the only source of text while it is up
-                if (key.Key == UiKey.Char || key.Key == UiKey.Backspace) return true;
-                if (key.Key == UiKey.Back) { CloseIme(true, true); return true; }
-            }
-            if (_kb != null) { HandleKeyboard(key, now); return true; }
-            if (key.Key == UiKey.Char && key.Ch != '\0')
-            {
-                if (_query.Length < 60) SetQuery(_query + char.ToLowerInvariant(key.Ch));
-                SetFocus(_field, now);
-                return true;
-            }
-            if (key.Key == UiKey.Backspace) { if (_query.Length > 0) SetQuery(_query.Substring(0, _query.Length - 1)); return true; }
-            if (key.Key == UiKey.Ok && Focused == _field) { OpenKeyboard(now); return true; }
-            return false;
-        }
-
-        // ---------------------------------------------------------------- system keyboard (touch platforms)
-        private ITextInput _imeBound;           // the system keyboard while it is open (null = closed)
-        private string _imeText = "";           // what the system keyboard holds, to tell it only what it does not know
-        private bool _fromIme;
-
-        /// <summary>The system keyboard, if this device types by touch and the platform has one. Otherwise null: PUi's own keyboard is used.</summary>
-        private ITextInput SystemKeyboard { get { return Ctx.HasTouch ? Ctx.Platform.TextInput : null; } }
-
-        private void OpenIme(ITextInput ime)
-        {
-            if (_imeBound != null) return;
-            _imeBound = ime; _imeText = _query;
-            ime.TextChanged += OnImeText; ime.Submitted += OnImeSubmitted; ime.Dismissed += OnImeDismissed;
-            ime.Show(new TextInputRequest { Text = _query, MaxLength = 60, Action = TextInputAction.Search });
-            Ctx.Nav.Invalidate();
-        }
-
-        /// <summary>Closes the system keyboard. tellPlatform=false when the platform closed it itself (Dismissed).</summary>
-        private void CloseIme(bool commit, bool tellPlatform)
-        {
-            var ime = _imeBound;
-            if (ime == null) return;
-            _imeBound = null;
-            ime.TextChanged -= OnImeText; ime.Submitted -= OnImeSubmitted; ime.Dismissed -= OnImeDismissed;
-            if (tellPlatform) { try { ime.Hide(); } catch (Exception ex) { AceLog.Warn("ui", "ime hide: " + ex.Message); } }
-            if (commit && _query.Trim().Length >= 2) Ctx.Services.Search.AddRecentQuery(_query.Trim());
-            if (Ctx != null) Ctx.Nav.Invalidate();
-        }
-
-        private void OnImeText(string text)
-        {
-            string t = (text ?? "").ToLowerInvariant();
-            if (t.Length > 60) t = t.Substring(0, 60);
-            _imeText = text ?? "";
-            _fromIme = true;
-            try { SetQuery(t); SetFocus(_field, Ctx.Now); } finally { _fromIme = false; }
-            Ctx.Nav.Invalidate();
-        }
-
-        private void OnImeSubmitted()
-        {
-            CloseIme(true, true);
-            var first = Content.FirstOrDefault(f => f.Group == "rows");
-            if (first != null) SetFocus(first, Ctx.Now);
-        }
-
-        private void OnImeDismissed() { CloseIme(true, false); }
-
-        protected override void OnScrollStart() { CloseIme(true, true); }
-
-        protected override void TapContent(Focusable f, double now)
-        {
-            if (f == _field) { OpenKeyboard(now); return; }
-            base.TapContent(f, now);
-        }
-
-        private void OpenKeyboard(double now)
-        {
-            var ime = SystemKeyboard;
-            if (ime != null) { OpenIme(ime); return; }
-            _kb = new OnScreenKeyboard();
-            _kb.SetText(_query);
-            _kbAnim.Snap(0); _kbAnim.Set(1, now, 0.3);
-        }
-
-        private void CloseKeyboard(bool commit)
-        {
-            if (_kb == null) return;
-            _kb = null;
-            if (commit && _query.Trim().Length >= 2) Ctx.Services.Search.AddRecentQuery(_query.Trim());
-        }
-
-        private void HandleKeyboard(KeyPress key, double now)
-        {
-            var kb = _kb;
-            switch (key.Key)
-            {
-                case UiKey.Up: case UiKey.Down: case UiKey.Left: case UiKey.Right:
-                    if (!kb.Move(key.Key) && key.Key == UiKey.Up) CloseKeyboard(false);
-                    return;
-                case UiKey.Ok:
-                    kb.Press();
-                    SetQuery(kb.Text.ToString());
-                    if (kb.SubmitRequested)
-                    {
-                        CloseKeyboard(true);
-                        if (Content.Count > 1) { var first = Content.FirstOrDefault(f => f.Group == "rows"); if (first != null) SetFocus(first, now); }
-                    }
-                    return;
-                case UiKey.Char: if (key.Ch != '\0') { kb.Type(char.ToLowerInvariant(key.Ch)); SetQuery(kb.Text.ToString()); } return;
-                case UiKey.Backspace: kb.Backspace(); SetQuery(kb.Text.ToString()); return;
-                case UiKey.Back: CloseKeyboard(true); return;
-            }
-        }
-
-        protected override void GoBack()
-        {
-            if (ResultsMode) { SetQuery(""); SetFocus(_field, Ctx.Now); return; }
-            base.GoBack();
-        }
-
         protected override void Activate(Focusable item)
         {
+            if (item == _films) { Ctx.Nav.Push(new MoviesScreen(_query.Trim())); return; }
             if (item.Group == "chips") { var t = (string)item.Tag; SetQuery(t); SetFocus(_field, Ctx.Now); return; }
             if (item.Group == "grid")
             {
                 var kind = _kinds[(int)item.Tag];
                 var channels = ChannelFilter.Apply(Ctx.Services.Search.Explore(kind.Id), Ctx.Services.Settings, true);
                 string id = kind.Id;
-                Ctx.Nav.Push(new CategoryScreen(kind.Name, channels, Section.Search, ct => Ctx.Services.Search.ExploreRemoteAsync(id, ct)));
+                Ctx.Nav.Push(new CategoryScreen(kind.Name, channels, Section.Tv, ct => Ctx.Services.Search.ExploreRemoteAsync(id, ct)));
                 return;
             }
             if (item.Group == "rows")
@@ -413,8 +317,7 @@ namespace PUi.Screens
                     _model.Refresh(Ctx.Services.Checker, Ctx.Services.Settings.OnlyLive, now);
                     string focusId = Focused != null && !RailFocused ? Focused.Id : null;
                     Content.Clear(); Content.Add(_field); Content.AddRange(_chips);
-                    foreach (var r in _model.Visible) Content.Add(r.Item);
-                    Scroll.ContentHeight = _model.ContentBottom;
+                    AddRows();
                     if (focusId != null && Focused != null && !Content.Contains(Focused))
                     {
                         var keep = Content.FirstOrDefault(f => f.Id == focusId);
@@ -429,7 +332,7 @@ namespace PUi.Screens
         protected override bool ShowsProgress(double now) { return ResultsMode && _model.Total > 0 && _model.Done < _model.Total; }
 
         // The open keyboard no longer asks for full frames non-stop: its ring and the cursor are decoration (they slow down at rest) and each pressed key redraws on its own
-        protected override bool ExtraAnimating(double now) { return _model.Animating(now) || _kbAnim.Active(now) || _chipOff.Active(now); }
+        protected override bool ExtraAnimating(double now) { return base.ExtraAnimating(now) || _model.Animating(now) || _chipOff.Active(now); }
 
         /// <summary>Target horizontal shift of the recent searches (0 if they all fit on one line) and whether any is left outside.</summary>
         public float ChipOffset { get { return _chipOff.Target; } }
@@ -460,11 +363,6 @@ namespace PUi.Screens
         }
 
         // ---------------------------------------------------------------- drawing
-        protected override void DrawHeader(SKCanvas c, double now)
-        {
-            DrawField(c, now);
-        }
-
         private void DrawCompactContent(SKCanvas c, double now)
         {
             var st = Ctx.Style;
@@ -485,13 +383,13 @@ namespace PUi.Screens
                 foreach (var t in _tiles) if (t != Focused) DrawTile(c, t, now);
                 if (Focused != null && Focused.Group == "grid") DrawTile(c, Focused, now);
             }
-            else RowListView.Draw(Ctx, c, _model, Focused, now, sy);
+            else { RowListView.Draw(Ctx, c, _model, Focused, now, sy); DrawFilms(c, now); }
             c.Restore();
         }
 
         protected override void DrawContent(SKCanvas c, double now)
         {
-            if (Ctx.Compact) { DrawCompactContent(c, now); if (_kb != null) DrawKeyboard(c, now); return; }
+            if (Ctx.Compact) { DrawCompactContent(c, now); DrawKeyboard(c, now); return; }
             var gx = Ctx.Gx;
             float sy = Scroll.Offset(now);
             c.Save();
@@ -515,67 +413,17 @@ namespace PUi.Screens
                 c.Save();
                 c.ClipRect(new SKRect(Tokens.MainLeft - 40, _model.Top - 30, Tokens.W, Tokens.H));
                 RowListView.Draw(Ctx, c, _model, Focused, now, sy);
+                DrawFilms(c, now);
                 c.Restore();
             }
             c.Restore();
-            if (_kb != null) DrawKeyboard(c, now);
+            DrawKeyboard(c, now);
         }
 
         private void DrawTile(SKCanvas c, Focusable t, double now)
         {
             var k = _kinds[(int)t.Tag];
             Cards.Explore(Ctx, c, t, k.Id, k.Name, now);
-        }
-
-        private void DrawFieldCompact(SKCanvas c, double now)
-        {
-            var gx = Ctx.Gx;
-            var st = Ctx.Style;
-            string text = _query;
-            bool busy = ResultsMode && _model.Total > 0 && _model.Done < _model.Total;
-            bool active = _kb != null || _imeBound != null || (!Quiet && Focused == _field);
-            float size = st.Phone ? 17 : 19, icon = st.Phone ? 20 : 22, textX = 16 + icon + 10;
-            Cards.Card(Ctx, c, _field, _field.R.Height / 2, now, "cfield|" + text + "|" + (int)_field.R.Width + "|" + (st.Phone ? "p" : "t"), 0.08f, Tokens.WithAlpha(Tokens.Accent, 0.55f), 1.5f, 20, 56, (cv, g, r, f) =>
-            {
-                g.DrawIcon(cv, Icons.Search, r.Left + 16 + icon / 2, r.Top + r.Height / 2, icon, Tokens.TextA(0.70f), 1.8f);
-                float by = g.Baseline(r.Top, r.Height, size, 600);
-                if (text.Length == 0) g.DrawText(cv, "Buscar canales", r.Left + textX, by, size, 600, Tokens.TextA(0.40f));
-                else g.DrawText(cv, g.Ellipsize(text, size, 600, r.Width - textX - 52), r.Left + textX, by, size, 600, Tokens.Text);
-            }, null);
-            if (busy) Ctx.Fx.Spinner(c, _field.R.Right - 20 - 9, _field.R.Top + _field.R.Height / 2, 18, now, Tokens.Accent2);
-            if (active && (Ctx.Decor.Stopped || ((int)(Ctx.Decor.Driven ? Ctx.Decor.Value * 2 : now * 2)) % 2 == 0))
-            {
-                float tw = text.Length == 0 ? 0 : gx.MeasureText(gx.Ellipsize(text, size, 600, _field.R.Width - textX - 52), size, 600);
-                float cx = _field.R.Left + textX + tw + 2, cy = _field.R.Top + _field.R.Height / 2;
-                gx.FillRR(c, new SKRect(cx, cy - size * 0.6f, cx + 2, cy + size * 0.6f), 1, Tokens.WithAlpha(Tokens.Accent, 0.9f));
-            }
-        }
-
-        private void DrawField(SKCanvas c, double now)
-        {
-            if (Ctx.Compact) { DrawFieldCompact(c, now); return; }
-            var gx = Ctx.Gx;
-            string text = _query;
-            bool busy = ResultsMode && _model.Total > 0 && _model.Done < _model.Total;
-            Cards.Card(Ctx, c, _field, 48, now, "field|" + text, 0.07f, Tokens.White(0.14f), 1, 20, 56, (cv, g, r, f) =>
-            {
-                g.DrawIcon(cv, Icons.Search, r.Left + 36 + 17, r.Top + 31 + 17, 34, Tokens.Text, 1.8f);
-                float tx = r.Left + 92, by = g.Baseline(r.Top, r.Height, 30, 600);
-                if (text.Length == 0) g.DrawText(cv, "Buscar canales", tx, by, 30, 600, Tokens.TextA(0.36f));
-                else g.DrawText(cv, g.Ellipsize(text, 30, 600, r.Width - 92 - 100), tx, by, 30, 600, Tokens.Text);
-            }, null);
-            if (busy) Ctx.Fx.Spinner(c, _field.R.Right - 40 - 11, _field.R.Top + 37 + 11, 22, now, Tokens.Accent2);
-            if (_kb != null || _imeBound != null || (!Quiet && Focused == _field))
-            {
-                // blinking text cursor
-                // the cursor blinks with the decoration clock: at rest (stopped) it stays on
-                if (Ctx.Decor.Stopped || ((int)(Ctx.Decor.Driven ? Ctx.Decor.Value * 2 : now * 2)) % 2 == 0)
-                {
-                    float tw = text.Length == 0 ? 0 : gx.MeasureText(gx.Ellipsize(text, 30, 600, _field.R.Width - 92 - 100), 30, 600);
-                    float cx = _field.R.Left + 92 + tw + 3, cy = _field.R.Top + FieldH / 2;
-                    gx.FillRR(c, new SKRect(cx, cy - 18, cx + 2.5f, cy + 18), 1, Tokens.WithAlpha(Tokens.Accent, 0.9f));
-                }
-            }
         }
 
         private void DrawChip(SKCanvas c, Focusable ch, double now)
@@ -600,9 +448,6 @@ namespace PUi.Screens
         }
 
         // ---------------------------------------------------------------- touch
-        // on a phone or a tablet the search field stays at the top while the rest scrolls under it
-        protected override bool ScrollsWithContent(Focusable f) { return !(Ctx.Compact && f == _field); }
-
         protected override SKRect ScreenRect(Focusable f, double now, float scrollY)
         {
             var r = TouchHit.Offset(f.R, 0, f == _field && Ctx.Compact ? 0 : -scrollY);
@@ -628,81 +473,9 @@ namespace PUi.Screens
             return f == _field ? 48 : f.Group == "chips" ? ChipH / 2 : 24;
         }
 
-        protected override void CollectTargets(List<TouchTarget> into, double now)
-        {
-            base.CollectTargets(into, now);
-            if (_kb == null) return;
-            // PUi's own keyboard (a touch device without a system keyboard): the panel blocks what is under it and each key presses itself
-            var panel = KbPanel();
-            into.Add(new TouchTarget { Id = "kb", Rect = panel, Radius = 36 * KbF, Layer = 1, Press = false });
-            for (int r = 0; r < _kb.Layout.Count; r++)
-                foreach (var k in _kb.Layout[r])
-                {
-                    int row = r; var key = k;
-                    into.Add(new TouchTarget { Id = "key:" + (k.Action == KbAction.Char ? k.Label : k.Action.ToString()), Rect = KeyRect(panel, r, k), Radius = 18 * KbF, Layer = 2,
-                        Tap = () => { _kb.Row = row; _kb.Cell = key.Col; HandleKeyboard(new KeyPress(UiKey.Ok, "touch"), Ctx.Now); Ctx.Nav.Invalidate(); } });
-                }
-        }
-
-        // ---------------------------------------------------------------- on-screen keyboard
-        /// <summary>Size of the keyboard's drawing relative to the TV's (a key is 68 units tall there).</summary>
-        private float KbF { get { return _keyH / 68f; } }
-
-        private SKRect KbPanel()
-        {
-            float w = 10 * _keyW + 9 * _keyGap + 2 * _kbPad, h = 5 * _keyH + 4 * _keyGap + 2 * _kbPad;
-            if (Ctx.Compact)
-            {
-                var m = Ctx.Style.Main;
-                float cx = (m.Left + m.Right) / 2;
-                return new SKRect(cx - w / 2, m.Bottom - h - (Ctx.Style.SideRail ? -8 : 8), cx + w / 2, m.Bottom - (Ctx.Style.SideRail ? -8 : 8));
-            }
-            float x = (Tokens.MainLeft + Tokens.W - Tokens.MainRight) / 2 - w / 2, y = Tokens.H - Tokens.MainBottom - h;
-            return new SKRect(x, y, x + w, y + h);
-        }
-
-        private SKRect KeyRect(SKRect panel, int row, KbKey k)
-        {
-            float x = panel.Left + _kbPad + k.Col * (_keyW + _keyGap), y = panel.Top + _kbPad + row * (_keyH + _keyGap);
-            return new SKRect(x, y, x + k.Span * _keyW + (k.Span - 1) * _keyGap, y + _keyH);
-        }
-
-        private Icon KeyIcon(KbAction a) { return a == KbAction.Space ? Icons.Space : a == KbAction.Backspace ? Icons.Backspace : a == KbAction.Clear ? Icons.Close : Icons.Search; }
-
-        private void DrawKeyboard(SKCanvas c, double now)
-        {
-            var gx = Ctx.Gx;
-            var panel = KbPanel();
-            float a = _kbAnim.Value(now);
-            c.Save();
-            c.Translate(0, (1 - a) * 40);
-            var bounds = new SKRect(panel.Left - 4, panel.Top - 4, panel.Right + 4, panel.Bottom + 4);
-            float f0 = KbF;
-            var img = Ctx.Sprites.Get("kb|static|" + (int)_keyW + "x" + (int)_keyH, bounds, Ctx.K, cv =>
-            {
-                gx.FillRR(cv, panel, 36 * f0, Tokens.C(10, 12, 20, Ctx.Compact ? 0.97f : 0.90f));
-                gx.StrokeRR(cv, panel, 36 * f0, 1, Tokens.White(0.14f));
-                for (int r = 0; r < _kb.Layout.Count; r++)
-                    foreach (var k in _kb.Layout[r])
-                    {
-                        var kr = KeyRect(panel, r, k);
-                        bool submit = k.Action == KbAction.Submit;
-                        gx.FillRR(cv, kr, 18 * f0, submit ? Tokens.WithAlpha(Tokens.Accent, 0.9f) : Tokens.White(0.08f));
-                        if (k.Action == KbAction.Char) gx.DrawTextAligned(cv, k.Label, (kr.Left + kr.Right) / 2, gx.Baseline(kr.Top, kr.Height, 28 * f0, 700), 28 * f0, 700, Tokens.Text, 0.5f);
-                        else gx.DrawIcon(cv, KeyIcon(k.Action), (kr.Left + kr.Right) / 2, (kr.Top + kr.Bottom) / 2, 32 * f0, submit ? Tokens.KnobOn : Tokens.TextA(0.9f), 2f);
-                    }
-            });
-            gx.DrawImage(c, img, bounds, a);
-            // focused key
-            var fk = _kb.Focused; var fr = KeyRect(panel, _kb.Row, fk);
-            gx.FillRR(c, fr, 18 * f0, Tokens.White(0.16f * a));
-            Ctx.Fx.FluidRing(c, fr, 18 * f0, a, now, false);
-            c.Restore();
-        }
-
         public override string Describe()
         {
-            return base.Describe() + " query='" + _query + "' results=" + _model.Visible.Count + (_kb != null ? " keyboard" : "") + (_imeBound != null ? " ime" : "");
+            return base.Describe() + " query='" + _query + "' results=" + _model.Visible.Count + KeyboardState;
         }
     }
 }

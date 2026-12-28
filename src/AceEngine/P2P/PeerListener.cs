@@ -70,7 +70,7 @@ namespace AceEngine.P2P
                 TcpClient c;
                 try { c = await _listener.AcceptTcpClientAsync().ConfigureAwait(false); }
                 catch (ObjectDisposedException) { return; }
-                catch (SocketException) { if (_cts.IsCancellationRequested) return; continue; }
+                catch (SocketException) { if (_cts.IsCancellationRequested) return; await Task.Delay(100).ConfigureAwait(false); continue; }      // without descriptors left it fails at once, again and again
                 catch (InvalidOperationException) { return; }
                 var tc = c;
                 string ip = null;

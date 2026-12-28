@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Text.RegularExpressions;
 using AceEngine.Sources;
 
 namespace AceEngine.App.Tv
@@ -206,6 +207,21 @@ namespace AceEngine.App.Tv
             s = TextNorm.ToTitle(s);
             if (s.Length > MaxName) s = s.Substring(0, MaxName).TrimEnd();
             return s;
+        }
+
+        private static readonly Regex Brackets = new Regex(@"\([^)]*\)(\s*(geo|alt)\b)*|\[[^\]]*\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            Versions = new Regex(@"\b(\d{3,4}[pi]|u?f?hd|sd|[48]k|hevc|h ?26[45]|alt)\b", RegexOptions.CultureInvariant);
+
+        private static readonly Regex Common = new Regex(@"^.{0,3}$|^(canal|tv|tele|channel|radio) ?\d*$", RegexOptions.CultureInvariant);
+
+        /// <summary>A key that channels that have nothing to do with each other share ("canal 6").</summary>
+        public static bool IsCommon(string key) { return Common.IsMatch(key); }
+
+        /// <summary>What two versions of a channel have in common: "La 1 (ES) Geo", "LA 1 1080p" and "La 1 [HD]" are the same one.</summary>
+        public static string Key(string raw)
+        {
+            string s = TextNorm.CleanSpaces(Versions.Replace(TextNorm.Normalize(Clean(Brackets.Replace(raw ?? "", " "))), " "), MaxSourceName);
+            return s.Length > 0 ? s : TextNorm.Normalize(raw ?? "");
         }
 
         private static readonly HashSet<string> Tlds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

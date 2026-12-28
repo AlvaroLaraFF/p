@@ -12,14 +12,14 @@ using SkiaSharp;
 namespace PUi.Screens
 {
     /// <summary>
-    /// TV section (design Main and MainLoading): recently watched (132 px cards with blue border, checked first and in a batch), an animated strip and
+    /// TV section (design Main and MainLoading): its name and the magnifier of the channels, recently watched (132 px cards with blue border, checked first and in a batch), an animated strip and
     /// the categories of the unified list (thin 80 px cards with an arrow). While the list loads, skeletons with shimmer and an indeterminate bar.
     /// On a phone or a tablet the same page has its own measures (design-movil): the recents in a row that slides sideways (or 3 / 4 cards across on a tablet), the categories in 2, 3 or
     /// 4 columns, the sections along the bottom or down a rail. The data, the live check and the order of discovery are the same.
     /// </summary>
     public sealed class MainScreen : SectionScreen
     {
-        private const float Cw = 302.4f, RecentPitchTv = Cw + 28, Gw = 305.6f, CatPitchXTv = Gw + 24, CatPitchYTv = 104, RecentTopTv = 96, RecentHTv = 132, DividerYTv = 280;
+        private const float Cw = 302.4f, RecentPitchTv = Cw + 28, Gw = 305.6f, CatPitchXTv = Gw + 24, CatPitchYTv = 104, RecentTopTv = 152, RecentHTv = 132, DividerYTv = 336;
         private const int VisibleRecentsTv = 5;
 
         /// <summary>Where the page puts things: the TV's numbers, or the phone's and tablet's worked out from the canvas. Rebuilt with the layout.</summary>
@@ -44,7 +44,7 @@ namespace PUi.Screens
             return new Geo
             {
                 Left = Tokens.MainLeft, Width = Tokens.MainWidth, RecentTop = RecentTopTv, RecentH = RecentHTv, RecentW = Cw, RecentPitch = RecentPitchTv, RecentGap = 28, Visible = VisibleRecentsTv,
-                DividerY = DividerYTv, CatTopWith = 326, CatTopWithout = RecentTopTv, Cols = 5, CatW = Gw, CatH = 80, CatPitchX = CatPitchXTv, CatPitchY = CatPitchYTv,
+                DividerY = DividerYTv, CatTopWith = 382, CatTopWithout = RecentTopTv, Cols = 5, CatW = Gw, CatH = 80, CatPitchX = CatPitchXTv, CatPitchY = CatPitchYTv,
                 ViewTop = Tokens.MainTop, ViewBottom = Tokens.H - Tokens.MainBottom,
                 StripRegion = new SKRect(Tokens.MainLeft - 28, RecentTopTv - 40, Tokens.W, RecentTopTv + RecentHTv + 60), FocusScaleRecent = 1.06f, FocusScaleGrid = 1.05f
             };
@@ -67,9 +67,9 @@ namespace PUi.Screens
             {
                 bool land = st.SideRail;
                 float rgap = land ? 18 : 16, cgap = land ? 16 : 14;
-                g.RecentTop = land ? 32 : st.Main.Top + 8; g.RecentH = land ? 120 : 124; g.RecentGap = rgap; g.RecentW = (g.Width - rgap * (g.Cols - 1)) / g.Cols; g.RecentPitch = g.RecentW + rgap; g.Visible = g.Cols;
+                g.RecentTop = land ? st.HeaderCy + st.HeaderBtn / 2 + 16 : st.Main.Top + 8; g.RecentH = land ? 120 : 124; g.RecentGap = rgap; g.RecentW = (g.Width - rgap * (g.Cols - 1)) / g.Cols; g.RecentPitch = g.RecentW + rgap; g.Visible = g.Cols;
                 g.CatH = 68; g.CatPitchY = 68 + cgap; g.CatW = (g.Width - cgap * (g.Cols - 1)) / g.Cols; g.CatPitchX = g.CatW + cgap;
-                g.DividerY = g.RecentTop + g.RecentH + (land ? 36 : 34); g.CatTopWith = g.DividerY + 2 + (land ? 32 : 30); g.CatTopWithout = land ? 32 : st.Main.Top + 8;
+                g.DividerY = g.RecentTop + g.RecentH + (land ? 36 : 34); g.CatTopWith = g.DividerY + 2 + (land ? 32 : 30); g.CatTopWithout = g.RecentTop;
                 g.StripPadRight = 0;
             }
             g.ViewTop = st.Main.Top; g.ViewBottom = st.Main.Bottom;
@@ -87,7 +87,7 @@ namespace PUi.Screens
         private int _recentCount { get { return _rmodel.Visible.Count; } }
         private readonly Anim _shift = new Anim(0, Bezier.Pop);     // horizontal shift of the recents, in cards
         private int _shiftTarget;
-        private float _catTop = 326;
+        private float _catTop = 382;
 
         public MainScreen()
         {
@@ -125,6 +125,7 @@ namespace PUi.Screens
         // ---------------------------------------------------------------- touch: where the cards are on the screen
         protected override SKRect ScreenRect(Focusable f, double now, float scrollY)
         {
+            if (f == Magnifier) return base.ScreenRect(f, now, scrollY);
             if (f.Group == "recents") return TouchHit.Offset(f.R, -_shift.Value(now) * _g.RecentPitch, -scrollY);
             return TouchHit.Offset(f.R, 0, _gridShift.Value(now) - scrollY);
         }
@@ -177,6 +178,7 @@ namespace PUi.Screens
         private void Layout()
         {
             _g = Ctx.Compact ? CompactGeo(Ctx.Style) : TvGeo();
+            LayoutHome();
             _rmodel.Left = _g.Left; _rmodel.Pitch = _g.RecentPitch; _rmodel.Top = _g.RecentTop; _rmodel.W = _g.RecentW; _rmodel.H = _g.RecentH; _rmodel.FocusScale = _g.FocusScaleRecent;
             Scroll.Margin = Ctx.Compact ? 12 : 28;
         }
@@ -219,6 +221,7 @@ namespace PUi.Screens
             }
             foreach (var rc in _rmodel.Visible) Content.Add(rc.Item);
             Content.AddRange(_catItems);
+            Content.Add(Magnifier);
             int rows = (_cats.Count + _g.Cols - 1) / _g.Cols;
             Scroll.ViewTop = _g.ViewTop; Scroll.ViewBottom = _g.ViewBottom;
             Scroll.ContentHeight = _catTop + Math.Max(0, rows) * _g.CatPitchY;
@@ -292,6 +295,7 @@ namespace PUi.Screens
 
         protected override void Activate(Focusable item)
         {
+            if (item == Magnifier) { Ctx.Nav.Push(new SearchScreen()); return; }
             if (item.Group == "recents")
             {
                 var recents = _rmodel.Visible.Select(x => x.Channel).ToList();
@@ -305,7 +309,7 @@ namespace PUi.Screens
         protected override void DrawHeader(SKCanvas c, double now)
         {
             var st = Ctx.Style;
-            if (!st.SideRail) DrawLogoAt(c, st.HomeL, st.HeaderCy, st.Phone ? 34 : 44);
+            if (!st.SideRail) { DrawLogoAt(c, st.HomeL, st.HeaderCy, st.Phone ? 34 : 44); DrawMagnifier(c, now); }
             DrawCast(c);
         }
 
@@ -314,6 +318,7 @@ namespace PUi.Screens
             float sy = Scroll.Offset(now);
             c.Save();
             c.Translate(0, -sy);
+            if (!Ctx.Compact || Ctx.Style.SideRail) { DrawHomeTitle(c, "Televisión"); DrawMagnifier(c, now); }
             if (_recentCount > 0 || _rmodel.Fading.Count > 0)
             {
                 float shift = _shift.Value(now) * _g.RecentPitch;
